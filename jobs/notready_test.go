@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,7 +95,7 @@ func TestChangesNotReadyUntilTheFinisherEnds(t *testing.T) {
 	}
 
 	// The first turn, in a copy of the folder.
-	first, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x",
+	first, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x",
 		FolderRef: folder, Machine: machine, Isolate: true}, queue.Links{})
 	if err != nil {
 		t.Fatal(err)
@@ -115,8 +116,29 @@ func TestChangesNotReadyUntilTheFinisherEnds(t *testing.T) {
 		t.Fatalf("preview with everything applied and no turn running: %v, want ErrAllApplied", err)
 	}
 
+	// A command a turn handed over ran and ended: what it wrote is no turn's yet.
+	yes := true
+	for _, e := range []event.Event{
+		{ID: "evt_ws", Kind: event.WorkspaceCreated, Workspace: string(ws), FolderRef: folder, Sandbox: &yes},
+		{ID: "evt_c", Kind: event.TurnStarted, Session: "s_c", Turn: "t_c", Workspace: string(ws), Continuity: "none", Origin: &event.Origin{Kind: event.OriginAsked, Turn: first.Turn}},
+		{ID: "evt_ce", Kind: event.RunEnded, Session: "s_c", Turn: "t_c"},
+	} {
+		if _, err := st.AppendOnce(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := q.ApplyWorkspace(queue.DefaultTeam, ws, "", nil); !errors.Is(err, queue.ErrUnrecorded) || !strings.Contains(err.Error(), queue.UnrecordedWork) || !strings.HasPrefix(queue.KeptUnrecorded, queue.UnrecordedWork) {
+		t.Fatalf("an apply after a command: %v, want ErrUnrecorded, in the words a kept copy has", err)
+	}
+	if _, _, _, err := q.PreviewBy(queue.DefaultTeam, ws, nil); !errors.Is(err, queue.ErrUnrecorded) {
+		t.Fatalf("a preview after a command: %v, want ErrUnrecorded", err)
+	}
+	if j, created, err := q.ApplyWorkspace(queue.DefaultTeam, ws, first.Turn, nil); err != nil || created || j.State != queue.Finished {
+		t.Fatalf("an apply that names the applied turn: %+v %v %v, want that apply", j.State, created, err)
+	}
+
 	// A later turn of the same session.
-	second, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Session: ids.SessionID(first.Session), Prompt: "y"}, queue.Links{})
+	second, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(first.Session), Prompt: "y"}, queue.Links{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -84,7 +84,7 @@ func TestRetiredWorktreeWorkspace(t *testing.T) {
 	} {
 		w := tc.w
 		at := &attempt{settings: control, job: queue.Job{ID: "j1", Kind: queue.KindTurn,
-			Spec: queue.Spec{Harness: "claude", Prompt: "hi", Workspace: ws, Folder: tc.folder, Isolate: tc.folder != ""}, Workspace: &w}}
+			Spec: queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "hi", Workspace: ws, Folder: tc.folder, Isolate: tc.folder != ""}, Workspace: &w}}
 		res := r.prepare(context.Background(), at)
 		if res == nil || res.Refused != isolation.ErrRetired.Error() {
 			t.Fatalf("a turn in %+v: %+v, want it refused as retired", w, res)
@@ -99,7 +99,7 @@ func TestRetiredWorktreeWorkspace(t *testing.T) {
 	}
 
 	fork := &attempt{settings: control, job: queue.Job{ID: "j2", Kind: queue.KindTurn,
-		Spec: queue.Spec{Harness: "claude", Prompt: "hi", Workspace: "ws_00000000000000f1", Isolate: true,
+		Spec: queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "hi", Workspace: "ws_00000000000000f1", Isolate: true,
 			Fork: &queue.Fork{Workspace: ids.WorkspaceID(ws), Checkpoint: isolation.Base}}}}
 	if res := r.prepare(context.Background(), fork); res == nil || !strings.Contains(res.Refused, "git worktree") {
 		t.Fatalf("a fork of it: %+v, want it refused", res)
@@ -128,7 +128,7 @@ func TestRetiredWorktreeWorkspace(t *testing.T) {
 	}
 
 	first := &attempt{settings: control, job: queue.Job{ID: "j4", Kind: queue.KindTurn,
-		Spec: queue.Spec{Harness: "claude", Prompt: "hi", Repo: repo, Base: "main", Workspace: "ws_00000000000000f2"}}}
+		Spec: queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "hi", Repo: repo, Base: "main", Workspace: "ws_00000000000000f2"}}}
 	if res := r.prepare(context.Background(), first); res == nil || res.Refused != worktreeRetired {
 		t.Fatalf("a first job naming a repo: %+v, want it refused", res)
 	}

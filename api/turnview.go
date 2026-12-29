@@ -33,11 +33,13 @@ type Turn struct {
 	Replies []store.Answer `json:"replies,omitempty" doc:"Only on GET /api/v0/turns/{id}: every answer the turn gave, oldest first, each with its whole text and the time of its turn.completed. A side call ends nothing, so it gives no answer. A turn can answer more than once, as when Claude Code resumes after its own background command ends; reply is the last answer's text once the turn has ended. Absent on the turn list, and absent here until the turn has answered."`
 	// FailedCalls are why the turn's model calls failed (store.FailedCalls).
 	FailedCalls []store.FailedCalls `json:"failed_calls,omitempty" doc:"Only on GET /api/v0/turns/{id}: why the turn's model calls failed, one entry for each error and status, with how many calls and the first and last. Side calls count too; a call the agent closed itself, as when its turn is stopped, does not. A turn that completed can have them: its agent tried again. GET /api/v0/turns/{id}/calls has each call. Absent on the turn list, and when no call failed."`
-	Kind        string              `json:"kind" doc:"turn. (B15: review is a normal turn — a review_turn app — not a kind of its own.)"`
+	Kind        string              `json:"kind" doc:"turn. (B15: review is a normal turn — the review_turn tool — not a kind of its own.)"`
 	Asked       *time.Time          `json:"asked,omitempty" doc:"When the turn was asked for. Absent for a turn this service did not run."`
 	Ahead       int                 `json:"ahead,omitempty" doc:"For a queued turn: how many jobs are ahead of it in its workspace's lane, as POST /api/v0/turns describes. Absent when nothing in the lane is ahead."`
 	// NotBefore is the job's, while it is queued and no runner has taken it.
 	NotBefore *time.Time `json:"not_before,omitempty" doc:"For a queued turn with a start time, such as one that continues a turn whose vendor could not be reached: the turn starts no earlier than this. Past it and still queued, it waits as any turn does. Absent when it has no start time, and once a runner took it or it ended."`
+	// Machine is filled by withMachines alone, for the list and the single turn.
+	Machine string `json:"machine,omitempty" doc:"The machine the turn ran on (con_ and 16 hex digits), as id in GET /api/v0/runners names it: the runner on its turn.taken, the latest one if there are several. For a turn that still waits, the machine that will run it, when only one may: the one its folder or its session's earlier work is on. A machine removed since is still named. Absent means not known: any machine may still take the turn, it ended before a runner started on it, or the record does not say, as for a turn from before 0.7.2, the first to record turn.taken."`
 }
 
 // TurnList is a page of turns.
@@ -127,7 +129,12 @@ func (a *API) waiting(j queue.Job) Turn {
 		t.Origin = &event.Origin{Kind: event.OriginRetry, Session: turnSession(j), Turn: l.Retry.Of}
 	case l.ResultOf != nil:
 		t.Origin = &event.Origin{Kind: event.OriginResult, Session: l.ResultOf.Session, Turn: l.ResultOf.Turn,
-			TurnKind: l.ResultOf.Kind, Agent: l.ResultOf.Agent, ReplyTo: l.ResultOf.ReplyTo}
+			TurnKind: l.ResultOf.Kind, Agent: l.ResultOf.Agent, ReplyTo: l.ResultOf.ReplyTo,
+			Automation: l.ResultOf.Automation, Run: l.ResultOf.Run}
+	case l.Fired != nil:
+		t.Origin = &event.Origin{Kind: event.OriginOn, On: l.Fired.On, Due: &l.Fired.Due}
+	case l.Step != nil:
+		t.Origin = event.StepOrigin(l.Step.Automation, l.Step.Run, l.Step.Step, l.AskedIn(), l.AskedBy())
 	case l.Chain != nil && l.Chain.By != "":
 		t.Origin = &event.Origin{Kind: event.OriginAsked, Session: l.Chain.BySession, Turn: l.Chain.By}
 	}
@@ -244,7 +251,77 @@ func (a *API) turns(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out.Turns = kept
+	if err := errors.Join(a.withMachines(out.Turns), a.withTitles(c, originsOf(out.Turns))); err != nil {
+		a.internal(w)
+		return
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// withMachines fills each turn's machine: from the record once a runner started
+// on it, else, while it waits, from the queue when only one machine may take it.
+// Each is one read for the page.
+func (a *API) withMachines(turns []Turn) error {
+	refs := make([]store.TurnRef, len(turns))
+	for i, t := range turns {
+		refs[i] = store.TurnRef{Session: t.Session, Turn: t.ID}
+	}
+	taken, err := a.cfg.Store.TurnMachines(refs)
+	if err != nil {
+		return err
+	}
+	var waits []string
+	for i := range turns {
+		t := &turns[i]
+		// Only a machine's id is answered, never a sign-in's (run_...).
+		if queue.ConnectorShape.MatchString(taken[i]) {
+			t.Machine = taken[i]
+		} else if t.StartedSeq == 0 && t.Ended == nil {
+			waits = append(waits, t.ID)
+		}
+	}
+	if len(waits) == 0 {
+		return nil
+	}
+	fixed, err := a.cfg.Queue.FixedMachines(queue.DefaultTeam, waits)
+	if err != nil {
+		return err
+	}
+	for i := range turns {
+		if t := &turns[i]; t.Machine == "" && t.StartedSeq == 0 && t.Ended == nil {
+			t.Machine = fixed[t.ID]
+		}
+	}
+	return nil
+}
+
+// withTitles fills the title of the automation each origin names, by its run, in one
+// read, as c may read it. Each is copied first: what was read may be kept.
+func (a *API) withTitles(c *caller, origins []**event.Origin) error {
+	var runs []string
+	origins = slices.DeleteFunc(origins, func(o **event.Origin) bool { return *o == nil || (*o).Run == "" })
+	for _, o := range origins {
+		runs = append(runs, (*o).Run)
+	}
+	titles, err := a.cfg.Store.RunTitles(runs)
+	if err != nil {
+		return err
+	}
+	see := a.seenBy(c)
+	for _, o := range origins {
+		told := **o
+		told.Title = titles[told.Run]
+		see.shows(&told, "getTurn")
+		*o = &told
+	}
+	return nil
+}
+
+func originsOf(turns []Turn) (out []**event.Origin) {
+	for i := range turns {
+		out = append(out, &turns[i].Origin)
+	}
+	return out
 }
 
 // neverStarted is the jobs whose turn ended before it started, such as a
@@ -293,8 +370,13 @@ func (a *API) getTurn(w http.ResponseWriter, r *http.Request, id string) {
 	if err != nil || !found {
 		return
 	}
+	one := []Turn{t}
+	if err := errors.Join(a.withMachines(one), a.withTitles(callerOf(r), originsOf(one))); err != nil {
+		a.internal(w)
+		return
+	}
 	list := a.cfg.Store
-	writeJSON(w, http.StatusOK, OneTurn{list.ID(), list.Last(), t})
+	writeJSON(w, http.StatusOK, OneTurn{list.ID(), list.Last(), one[0]})
 }
 
 // oneTurn reads turn id, as its session query picks it. It has answered when
@@ -458,7 +540,7 @@ type SessionCopy struct {
 }
 
 // GET /api/v0/sessions/<id>
-func (a *API) getSession(w http.ResponseWriter, _ *http.Request, id string) {
+func (a *API) getSession(w http.ResponseWriter, r *http.Request, id string) {
 	// The one door: resolve the session to its workspace and answer 404 for an id
 	// the record knows no session by, so a workspace id cannot masquerade as a
 	// session and be shown with its copy.
@@ -517,5 +599,9 @@ func (a *API) getSession(w http.ResponseWriter, _ *http.Request, id string) {
 		return
 	}
 	out.Session.State, out.Session.Runner = states[id], runners[rec.Scratch]
+	if err := a.withTitles(callerOf(r), []**event.Origin{&out.Session.Origin}); err != nil {
+		a.internal(w)
+		return
+	}
 	writeJSON(w, http.StatusOK, out)
 }

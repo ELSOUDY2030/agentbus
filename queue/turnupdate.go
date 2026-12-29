@@ -71,14 +71,74 @@ var ErrNoCopy = errors.New("queue: the turn has no copy to update")
 // work too. Nothing was queued.
 var ErrUpdateInTurn = errors.New("queue: a running turn of this workspace takes in the folder")
 
-// TurnUpdating reports whether a turn of workspace ws asked to take in the
-// person's folder and has not ended (ErrUpdateInTurn): until it ends, a
-// preview stored before is not what an apply would do, and no apply runs.
-func (q *Queue) TurnUpdating(team string, ws ids.WorkspaceID) (bool, error) {
+// ErrUpdateUnrecorded: the workspace's copy may hold a merge of the folder that
+// the record does not (mergeUnrecorded). Nothing was queued.
+var ErrUpdateUnrecorded = errors.New("queue: " + UpdateUnrecorded)
+
+// UpdateUnrecorded says why nothing is applied then, and what to do.
+const UpdateUnrecorded = "an update of this workspace did not finish, so its copy may hold changes of your folder that are not recorded yet, and nothing can be applied. Update the workspace again or send it a turn: either records them. Then apply"
+
+// MergeWaits reports whether a merge of the folder may be in workspace ws's
+// copy and not in the record (mergeWaits): until it is, a preview stored before
+// is not what an apply would do, and no apply runs.
+func (q *Queue) MergeWaits(team string, ws ids.WorkspaceID) (bool, error) {
 	q.applyMu.Lock()
 	defer q.applyMu.Unlock()
-	return q.turnUpdating(team, ws)
+	err := q.mergeWaits(team, ws)
+	if errors.Is(err, ErrUpdateInTurn) || errors.Is(err, ErrUpdateUnrecorded) {
+		return true, nil
+	}
+	return false, err
 }
+
+// mergeWaits is why no apply may move the folder's baseline now: a running turn
+// took the folder in (ErrUpdateInTurn), or an update that ended may have
+// (ErrUpdateUnrecorded). An apply recorded before that merge would be taken for
+// newer than it, and the folder's own change for the session's work. Nil when
+// neither. The caller holds applyMu.
+func (q *Queue) mergeWaits(team string, ws ids.WorkspaceID) error {
+	if busy, err := q.turnUpdating(team, ws); err != nil {
+		return err
+	} else if busy {
+		return ErrUpdateInTurn
+	}
+	var unrecorded bool
+	err := q.db.QueryRow(mergeUnrecordedSQL, team, string(ws), team, string(ws), team, string(ws), team, string(ws)).Scan(&unrecorded)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("queue: read updates not recorded: %w", err)
+	}
+	if unrecorded {
+		return ErrUpdateUnrecorded
+	}
+	return nil
+}
+
+// mergeUnrecordedSQL reads whether the newest ended job of a workspace that
+// says anything of the merges in its copy leaves one unrecorded. An update that
+// may have begun and did not finish does (the runner gives ReasonSetup to one
+// that took nothing in, and one revoked or stopped before it ran never began),
+// and so does a turn that asked for one and recorded no changes. Every merge
+// since the copy's recorded head is told by the next update that finishes or
+// turn that records (isolation.UpdatesBetween), and a discard or a close removes
+// it. Its arguments are workspaceHeadSQL's, and so is its order.
+var mergeUnrecordedSQL = `SELECT unrecorded FROM (
+		SELECT ended, rowid, COALESCE(json_extract(result, '$.changeset'), '') = '' AS unrecorded
+			FROM jobs WHERE team = ? AND kind = 'turn' AND ` + jobWorkspace + ` = ? AND ended IS NOT NULL
+			AND (COALESCE(json_extract(result, '$.changeset'), '') != ''
+				OR EXISTS (SELECT 1 FROM update_asks u WHERE u.team = jobs.team AND u.turn = jobs.turn))
+		UNION ALL
+		SELECT ended, rowid, state != '` + Finished + `' AS unrecorded
+			FROM jobs WHERE team = ? AND kind = 'update' AND ` + jobWorkspace + ` = ? AND ended IS NOT NULL
+			AND (state = '` + Finished + `' OR reason = '` + ReasonRunnerLost + `'
+				OR (state = '` + Failed + `' AND reason NOT IN ('` + ReasonSetup + `', '` + ReasonRevoked + `')))
+		UNION ALL
+		SELECT ended, rowid, 0 AS unrecorded
+			FROM jobs WHERE team = ? AND kind = 'discard' AND ` + jobWorkspace + ` = ? AND ended IS NOT NULL AND state = '` + Finished + `'
+		UNION ALL
+		SELECT ended, rowid, 0 AS unrecorded
+			FROM jobs WHERE team = ? AND kind IN ('close', 'put_away', 'remove') AND ` + jobWorkspace + ` = ?
+			AND ended IS NOT NULL AND ` + copyGone("jobs") + `)
+		ORDER BY ended DESC, rowid DESC LIMIT 1`
 
 // turnUpdating reports whether a turn of workspace ws asked for an update
 // and has not ended. The caller holds applyMu.
@@ -96,8 +156,10 @@ func (q *Queue) turnUpdating(team string, ws ids.WorkspaceID) (bool, error) {
 // job's, for its copy to take in the person's folder. ErrNotFound when no
 // such turn runs; ErrNoCopy when it runs on the person's folder;
 // ErrNotApplicable when the folder's baseline cannot be found; ErrApplyBusy
-// while an apply of the workspace has not ended.
-func (q *Queue) AskUpdate(team, turn string) error {
+// while an apply of the workspace has not ended. by is who asks when it is not the
+// turn itself, which takes files into its own copy for as long as it runs; nil when
+// it is.
+func (q *Queue) AskUpdate(team, turn string, by *By) error {
 	// Under applyMu, as an apply is planned: an apply is either in the
 	// record before the ask reads the baseline, or planned after the ask
 	// and refused (ErrUpdateInTurn).
@@ -131,7 +193,7 @@ func (q *Queue) AskUpdate(team, turn string) error {
 		return ErrNotApplicable
 	}
 	return q.tx(func(tx *sql.Tx) error {
-		if err := live(tx, team, []string{turn}); err != nil {
+		if err := q.askerLive(tx, team, by); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO update_asks(team, turn, asks, base) VALUES(?,?,1,?)

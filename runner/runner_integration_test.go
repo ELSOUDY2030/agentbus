@@ -390,11 +390,11 @@ func TestJobsRunAsTurns(t *testing.T) {
 	w := newWorld(t, 2)
 	var ids []string
 	for range 3 {
-		ids = append(ids, w.createAsked(t, queue.Spec{Harness: "claude", Prompt: "hold", Model: "haiku"}).ID)
+		ids = append(ids, w.createAsked(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "hold", Model: "haiku"}).ID)
 	}
 	waitFor(t, "two turns", func() bool { return len(w.runs()) >= 2 })
 	for range 2 {
-		ids = append(ids, w.create(t, queue.Spec{Harness: "claude", Prompt: "hold", Model: "haiku"}).ID)
+		ids = append(ids, w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "hold", Model: "haiku"}).ID)
 	}
 	waitFor(t, "the person's two turns beside them", func() bool { return len(w.runs()) >= 4 })
 	// The third delegated turn was queued before the person's two, and
@@ -437,7 +437,7 @@ func TestJobsRunAsTurns(t *testing.T) {
 // A cancel while running stops the turn, and the job ends cancelled.
 func TestCancelStopsTheTurn(t *testing.T) {
 	w := newWorld(t, 1)
-	j := w.create(t, queue.Spec{Harness: "claude", Prompt: "hold"})
+	j := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "hold"})
 	waitFor(t, "a turn", func() bool { return len(w.runs()) == 1 })
 	if _, err := w.q.Cancel(queue.DefaultTeam, j.ID); err != nil {
 		t.Fatal(err)
@@ -453,7 +453,7 @@ func TestCancelStopsTheTurn(t *testing.T) {
 // its status. Here: a session no event names.
 func TestRefusedTurnIsSetupFailure(t *testing.T) {
 	w := newWorld(t, 1)
-	j := w.create(t, queue.Spec{Session: "nosuch", Harness: "claude", Prompt: "hi"})
+	j := w.create(t, queue.Spec{Session: "nosuch", Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "hi"})
 	waitFor(t, "failed", func() bool { return w.job(t, j.ID).Ended != nil })
 	got := w.job(t, j.ID)
 	res := result(t, got)
@@ -467,10 +467,10 @@ func TestRefusedTurnIsSetupFailure(t *testing.T) {
 // words that name its kind, and runs no turn in its session.
 func TestUnknownKindIsRefused(t *testing.T) {
 	w := newWorld(t, 1)
-	first := w.create(t, queue.Spec{Harness: "claude", Prompt: "hi"})
+	first := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "hi"})
 	waitFor(t, "the first turn", func() bool { return w.job(t, first.ID).Ended != nil })
 	runs := len(w.runs())
-	j, _, err := w.q.Create(queue.DefaultTeam, "command", "", queue.Spec{Harness: "claude", Session: ids.SessionID(first.Session)}, queue.Links{})
+	j, _, err := w.q.Create(queue.DefaultTeam, "command", "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(first.Session)}, queue.Links{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +488,7 @@ func TestUnknownKindIsRefused(t *testing.T) {
 // A turn whose agent exits with a failure fails the job with reason agent.
 func TestAgentFailureFailsTheJob(t *testing.T) {
 	w := newWorld(t, 1)
-	j := w.create(t, queue.Spec{Harness: "claude", Prompt: "exit 3"})
+	j := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "exit 3"})
 	waitFor(t, "failed", func() bool { return w.job(t, j.ID).Ended != nil })
 	got := w.job(t, j.ID)
 	if res := result(t, got); got.State != queue.Failed || got.Reason != queue.ReasonAgent || res.ExitCode == nil || *res.ExitCode != 3 {
@@ -501,7 +501,7 @@ func TestAgentFailureFailsTheJob(t *testing.T) {
 // job fails with reason runner_stopped.
 func TestShutdownStopsTurns(t *testing.T) {
 	w := newWorld(t, 1)
-	j := w.create(t, queue.Spec{Harness: "claude", Prompt: "hold"})
+	j := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "hold"})
 	waitFor(t, "a turn", func() bool { return len(w.runs()) == 1 })
 	w.cancel()
 	<-w.done
@@ -523,13 +523,13 @@ func TestCopySession(t *testing.T) {
 
 	w := newWorld(t, 2)
 	pinCopy(t)
-	first := w.create(t, queue.Spec{Harness: "claude", Folder: src, Isolate: true, Prompt: "write app.txt v2\nwrite test.log ran\nhold"})
+	first := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "write app.txt v2\nwrite test.log ran\nhold"})
 	waitFor(t, "a turn", func() bool { return len(w.runs()) == 1 })
 	// The next job of the session is queued now, and waits for the first.
-	next := w.create(t, queue.Spec{Session: ids.SessionID(first.Session), Harness: "claude", Folder: src, Isolate: true, Prompt: "write second.txt two"})
+	next := w.create(t, queue.Spec{Session: ids.SessionID(first.Session), Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "write second.txt two"})
 	// A job queued after it, in a folder of its own, runs in the free place:
 	// the next job was there first and still waits.
-	w.create(t, queue.Spec{Harness: "claude", Prompt: "hold"})
+	w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "hold"})
 	waitFor(t, "the later job beside the first", func() bool { return len(w.runs()) >= 2 })
 	if got := w.job(t, next.ID); got.State != queue.Queued || len(w.runs()) != 2 {
 		t.Fatalf("the next job did not wait: %s, %d turns", got.State, len(w.runs()))
@@ -613,11 +613,11 @@ func TestContinuationWhoseSourceFolderIsGone(t *testing.T) {
 	// the copy backend duplicates the folder, overlay snapshots it into its
 	// own layer -- so neither needs the source once the copy is made.
 	pinCopy(t)
-	first := w.create(t, queue.Spec{Harness: "claude", Folder: src, Isolate: true, Prompt: "write b.txt two\nhold"})
+	first := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "write b.txt two\nhold"})
 	waitFor(t, "a turn", func() bool { return len(w.runs()) == 1 })
 	// The continuation names the same folder and sandbox mode, as control stamps
 	// them from the workspace record; it waits behind the first in the lane.
-	next := w.create(t, queue.Spec{Session: ids.SessionID(first.Session), Harness: "claude", Folder: src, Isolate: true, Prompt: "write c.txt three"})
+	next := w.create(t, queue.Spec{Session: ids.SessionID(first.Session), Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "write c.txt three"})
 	// The copy exists now (the first turn made it), so the source folder is no
 	// longer needed. Remove it before the continuation runs.
 	if err := os.RemoveAll(src); err != nil {
@@ -664,13 +664,13 @@ func TestDiscardResetsTheCopyAndLeavesTheFolder(t *testing.T) {
 	write(t, filepath.Join(src, "a.txt"), "a1")
 	w := newWorld(t, 2)
 	pinCopy(t)
-	first := w.create(t, queue.Spec{Harness: "claude", Folder: src, Isolate: true, Prompt: "write a.txt a2\nwrite b.txt b1\nhold"})
+	first := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "write a.txt a2\nwrite b.txt b1\nhold"})
 	waitFor(t, "a turn", func() bool { return len(w.runs()) == 1 })
 	w.release()
 	waitFor(t, "the turn finished", func() bool { return w.job(t, first.ID).Ended != nil })
 
 	dj, _, err := w.q.Create(queue.DefaultTeam, queue.KindDiscard, "",
-		queue.Spec{Harness: "claude", Session: ids.SessionID(first.Session), Workspace: ids.WorkspaceID(first.Session)},
+		queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(first.Session), Workspace: ids.WorkspaceID(first.Session)},
 		queue.Links{})
 	if err != nil {
 		t.Fatal(err)
@@ -706,7 +706,7 @@ func TestDiscardResetsTheCopyAndLeavesTheFolder(t *testing.T) {
 // failed the job with runner_lost.
 func TestStaleAttemptStopsTheTurn(t *testing.T) {
 	w := newWorld(t, 1)
-	j := w.create(t, queue.Spec{Harness: "claude", Prompt: "hold"})
+	j := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "hold"})
 	waitFor(t, "a turn", func() bool { return len(w.runs()) == 1 })
 	turn := w.job(t, j.ID).Turn
 	w.skew.Store(int64(time.Minute)) // the queue's clock passes the lease
@@ -733,14 +733,14 @@ func TestCopyWrittenBetweenTurnsIsInTheNextDiff(t *testing.T) {
 	write(t, filepath.Join(src, "app.txt"), "v1\n")
 	w := newWorld(t, 1)
 	pinCopy(t)
-	first := w.create(t, queue.Spec{Harness: "claude", Folder: src, Isolate: true, Prompt: "write app.txt v2"})
+	first := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "write app.txt v2"})
 	waitFor(t, "finished", func() bool { return w.job(t, first.ID).Ended != nil })
 	f := w.job(t, first.ID)
 	if f.State != queue.Finished {
 		t.Fatalf("first: %s %s", f.State, f.Reason)
 	}
 	write(t, filepath.Join(w.r.cfg.Workdir, first.Session, "stray.txt"), "left behind\n")
-	next := w.create(t, queue.Spec{Session: ids.SessionID(first.Session), Harness: "claude", Folder: src, Isolate: true, Prompt: "write second.txt two"})
+	next := w.create(t, queue.Spec{Session: ids.SessionID(first.Session), Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "write second.txt two"})
 	waitFor(t, "finished", func() bool { return w.job(t, next.ID).Ended != nil })
 	var res struct {
 		Changes workspace.Changes `json:"changes"`
@@ -895,7 +895,7 @@ func TestCloseRemovesTheCopyAndRebuilds(t *testing.T) {
 	write(t, filepath.Join(src, "a.txt"), "a1")
 	w := newWorld(t, 2, true)
 	pinCopy(t)
-	first := w.create(t, queue.Spec{Harness: "claude", Folder: src, Isolate: true, Prompt: "write b.txt b1\nhold"})
+	first := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "write b.txt b1\nhold"})
 	waitFor(t, "a turn", func() bool { return len(w.runs()) == 1 })
 	w.release()
 	waitFor(t, "the turn finished", func() bool { return w.job(t, first.ID).Ended != nil })
@@ -906,7 +906,7 @@ func TestCloseRemovesTheCopyAndRebuilds(t *testing.T) {
 	}
 
 	cj, _, err := w.q.Create(queue.DefaultTeam, queue.KindClose, "",
-		queue.Spec{Harness: "claude", Session: ids.SessionID(first.Session), Workspace: ids.WorkspaceID(first.Session)},
+		queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(first.Session), Workspace: ids.WorkspaceID(first.Session)},
 		queue.Links{})
 	if err != nil {
 		t.Fatal(err)
@@ -924,7 +924,7 @@ func TestCloseRemovesTheCopyAndRebuilds(t *testing.T) {
 	}
 
 	// The next turn of the session rebuilds a fresh copy from the folder.
-	second := w.create(t, queue.Spec{Session: ids.SessionID(first.Session), Harness: "claude", Folder: src, Isolate: true, Prompt: "write c.txt c1"})
+	second := w.create(t, queue.Spec{Session: ids.SessionID(first.Session), Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "write c.txt c1"})
 	waitFor(t, "the second turn finished", func() bool { return w.job(t, second.ID).Ended != nil })
 	if n := w.job(t, second.ID); n.State != queue.Finished {
 		t.Fatalf("rebuilt turn %s (reason %s): %s", n.State, n.Reason, n.Result)
@@ -971,7 +971,7 @@ func TestTurnChangesWaitForControlsBlobStore(t *testing.T) {
 	pinCopy(t)
 	src := t.TempDir()
 	write(t, filepath.Join(src, "a.txt"), "v1\n")
-	j := w.create(t, queue.Spec{Harness: "claude", Folder: src, Isolate: true, Prompt: "write b.txt two"})
+	j := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "write b.txt two"})
 	w.release()
 	waitFor(t, "the turn finished", func() bool { return w.job(t, j.ID).Ended != nil })
 	n := w.job(t, j.ID)
@@ -1048,7 +1048,7 @@ func TestTurnNeverFinishesWithoutItsChangeset(t *testing.T) {
 			pinCopy(t)
 			src := t.TempDir()
 			write(t, filepath.Join(src, "a.txt"), "v1\n")
-			j := w.create(t, queue.Spec{Harness: "claude", Folder: src, Isolate: true, Prompt: "write b.txt two"})
+			j := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "write b.txt two"})
 			w.release()
 			// A store that keeps refusing is asked maxRefusedSends times, a
 			// backoff apart.
@@ -1079,12 +1079,12 @@ func TestTurnNeverFinishesWithoutItsChangeset(t *testing.T) {
 // the runner still ran the agent, and a second turn could enter the copy.)
 func TestNextTurnWaitsForALostAttemptsAgent(t *testing.T) {
 	w := newWorld(t, 2)
-	opened := w.create(t, queue.Spec{Harness: "claude", Prompt: "write a.txt one"})
+	opened := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "write a.txt one"})
 	waitFor(t, "the session's first turn", func() bool { return w.job(t, opened.ID).Ended != nil })
 	session := ids.SessionID(w.job(t, opened.ID).Session)
-	first := w.create(t, queue.Spec{Session: session, Harness: "claude", Prompt: "alone\nslowterm\nhold"})
+	first := w.create(t, queue.Spec{Session: session, Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "alone\nslowterm\nhold"})
 	waitFor(t, "the lost turn's agent", func() bool { return len(w.runs()) == 2 })
-	next := w.create(t, queue.Spec{Session: session, Harness: "claude", Prompt: "alone"})
+	next := w.create(t, queue.Spec{Session: session, Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "alone"})
 	w.skew.Store(int64(time.Minute)) // control's clock passes the first attempt's lease
 	waitFor(t, "the next turn ended", func() bool { return w.job(t, next.ID).Ended != nil })
 	if got := w.job(t, first.ID); got.State != queue.Failed || got.Reason != queue.ReasonRunnerLost {
@@ -1110,14 +1110,14 @@ func TestCommandWaitsForALostAttemptsAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := newWorld(t, 2)
-	opened := w.create(t, queue.Spec{Harness: "claude", Prompt: "write a.txt one"})
+	opened := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "write a.txt one"})
 	waitFor(t, "the session's first turn", func() bool { return w.job(t, opened.ID).Ended != nil })
 	o := w.job(t, opened.ID)
 	session := ids.SessionID(o.Session)
 	// The workspace the session's turns use their copy in: a session with no
 	// workspace id is its own (queue.CopyKey).
 	ws := queue.CopyKey(o.Spec.Workspace, o.Session)
-	first := w.create(t, queue.Spec{Session: session, Harness: "claude", Prompt: "alone\nslowterm\nhold"})
+	first := w.create(t, queue.Spec{Session: session, Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "alone\nslowterm\nhold"})
 	waitFor(t, "the lost turn's agent", func() bool { return len(w.runs()) == 2 })
 	line := "RUNNER_FAKE_AGENT=1 RUNNER_FAKE_LOG='" + w.log + "' '" + self + "' alone"
 	cmd, _, err := w.q.CreateCommand(queue.DefaultTeam, "", queue.Spec{Workspace: ws, Command: line},
@@ -1155,7 +1155,7 @@ func TestCopyTurnsWallIsInTheShapeItsProbeReadingNamed(t *testing.T) {
 		w := newWorld(t, 1)
 		src := t.TempDir()
 		write(t, filepath.Join(src, "a.txt"), "v1\n")
-		j := w.create(t, queue.Spec{Harness: "claude", Folder: src, Isolate: true, Prompt: "write b.txt two"})
+		j := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "write b.txt two"})
 		w.release()
 		waitFor(t, "the turn finished", func() bool { return w.job(t, j.ID).Ended != nil })
 		if n := w.job(t, j.ID); n.State != queue.Finished {
@@ -1215,7 +1215,7 @@ func TestUnstampedContinuationRunsInTheClosedWall(t *testing.T) {
 	w := newWorld(t, 1)
 	src := t.TempDir()
 	write(t, filepath.Join(src, "a.txt"), "v1\n")
-	first := w.create(t, queue.Spec{Harness: "claude", Folder: src, Isolate: true, Prompt: "write b.txt two"})
+	first := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "write b.txt two"})
 	w.release()
 	waitFor(t, "the first turn finished", func() bool { return w.job(t, first.ID).Ended != nil })
 	if n := w.job(t, first.ID); n.State != queue.Finished {
@@ -1224,7 +1224,7 @@ func TestUnstampedContinuationRunsInTheClosedWall(t *testing.T) {
 	if got := <-shapes; !got {
 		t.Fatal("the first turn's wall was built with Unix sockets open")
 	}
-	next := w.create(t, queue.Spec{Session: ids.SessionID(first.Session), Harness: "claude", Folder: src, Prompt: "write c.txt three"})
+	next := w.create(t, queue.Spec{Session: ids.SessionID(first.Session), Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Prompt: "write c.txt three"})
 	if next.Spec.Wall != "" || next.Spec.Isolate {
 		t.Fatalf("the continuation is stamped %q, isolate %v: the test needs one with neither", next.Spec.Wall, next.Spec.Isolate)
 	}

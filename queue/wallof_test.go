@@ -33,7 +33,7 @@ func TestStoredSandboxJobIsCopy(t *testing.T) {
 	q, _ := open(t)
 	old := capsRunner(t, q, nil, &Capabilities{OS: "darwin"})
 	r := capsRunner(t, q, nil, walls(WallCopy))
-	j := makeJob(t, q, Spec{Harness: "claude", Folder: "/x", Isolate: true})
+	j := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Isolate: true})
 	if _, err := q.db.Exec(`UPDATE jobs SET spec = json_set(spec, '$.mode', 'sandbox', '$.wall', 'sandbox', '$.agent_mode', 'sandbox') WHERE id = ?`, j.ID); err != nil {
 		t.Fatal(err)
 	}

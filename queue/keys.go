@@ -17,6 +17,7 @@ package queue
 // keeps a key is theirs: AgentBus keeps no key's value.
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -137,7 +138,7 @@ type Key struct {
 	// MadeBy is the key that made it: empty for the root only.
 	MadeBy string `json:"made_by,omitempty" doc:"The key (key_...) that made it. For a key a Direct agent's turn made, that agent's key; for one a cockpit sign-in made, the key that made the sign-in. Absent for the root key only, the person's first key. Revoking a key ends every key made below it."`
 	// Agent is the agent whose key it is (agents.go).
-	Agent ids.AgentID `json:"agent,omitempty" doc:"For an agent's own key: the agent's id, or a harness's name for a turn that names no saved agent (claude, shell). Such a key is made with its agent and has no value: only the agent's turns act with it, and they may do what it may, less what their mode takes away. Absent for every other key."`
+	Agent ids.AgentID `json:"agent,omitempty" doc:"For an agent's own key: the agent's id. Such a key is made with its agent and has no value: only the agent's turns act with it, and the commands they ask for, and they may do what it may, less what their mode takes away. Absent for every other key."`
 	// ByTurn is the turn that asked for it, "" for none.
 	ByTurn string `json:"by_turn,omitempty" doc:"The agent's turn that asked for the key. Absent for a key a key made, and for an agent's own."`
 	// SignIn marks a key the cockpit's sign-in made: it holds its maker's key
@@ -171,9 +172,9 @@ func ValidKeyName(name string) bool {
 //
 // spec is its own lines, and each allow line must be covered by every key above
 // it (*policy.Gap). A sign-in's key holds none of its own, whatever spec says.
-// madeBy is who makes it: the key that
+// by is who makes it: the key that
 // sent POST /api/v0/keys or made the sign-in code being traded, or the Direct
-// turn whose token sent it; "" when the person does with no key (up, agentbus
+// turn whose token sent it; nil when the person does with no key (up, agentbus
 // open's socket). The key's made_by is that caller's acting key (actingKey).
 // It must not be ended, checked in the same transaction as the insert: a
 // revoke that lands while the request is in flight, after the door let it in,
@@ -184,12 +185,12 @@ func ValidKeyName(name string) bool {
 // the way back in.
 //
 // Its key.created is due with it (due.go), as every key's is.
-func (q *Queue) CreateKey(team, name string, signIn bool, spec policy.Spec, madeBy, keyHash string, now time.Time) (k Key, evicted *Key, err error) {
-	return q.CreateKeyBy(team, name, signIn, spec, madeBy, keyHash, nil, now)
+func (q *Queue) CreateKey(team, name string, signIn bool, spec policy.Spec, by *By, keyHash string, now time.Time) (k Key, evicted *Key, err error) {
+	return q.CreateKeyBy(team, name, signIn, spec, by, keyHash, nil, now)
 }
 
 // CreateKeyBy is CreateKey with actor, who asks, as the record's by.
-func (q *Queue) CreateKeyBy(team, name string, signIn bool, spec policy.Spec, madeBy, keyHash string, actor json.RawMessage, now time.Time) (k Key, evicted *Key, err error) {
+func (q *Queue) CreateKeyBy(team, name string, signIn bool, spec policy.Spec, by *By, keyHash string, actor json.RawMessage, now time.Time) (k Key, evicted *Key, err error) {
 	if !ValidKeyName(name) {
 		return Key{}, nil, ErrKeyName
 	}
@@ -204,8 +205,8 @@ func (q *Queue) CreateKeyBy(team, name string, signIn bool, spec policy.Spec, ma
 		return Key{}, nil, err
 	}
 	k = Key{ID: id, Name: name, Created: now.UTC(), Version: 1, SignIn: signIn}
-	if madeBy != "" && !isKey(madeBy) {
-		k.ByTurn = madeBy
+	if by != nil {
+		k.ByTurn = by.Turn
 	}
 	if signIn {
 		spec = policy.Spec{}
@@ -219,7 +220,7 @@ func (q *Queue) CreateKeyBy(team, name string, signIn bool, spec policy.Spec, ma
 				return err
 			}
 			if len(signIns) >= MaxSignInKeys {
-				old, err := revokeTx(tx, team, signIns[0], nil, now)
+				old, err := q.revokeTx(tx, team, signIns[0], nil)
 				if err != nil {
 					return err
 				}
@@ -230,18 +231,18 @@ func (q *Queue) CreateKeyBy(team, name string, signIn bool, spec policy.Spec, ma
 		// through the one walk (live): a maker an eviction just revoked, or
 		// below one, makes nothing. Whatever this order, a key under a
 		// revoked link is refused at every use (KeyByHash).
-		maker, err := actingKey(tx, team, madeBy)
+		maker, err := actingKey(tx, team, by.ref())
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrMakerRevoked
 		} else if err != nil {
 			return err
 		}
-		if err := live(tx, team, []string{madeBy, maker}); errors.Is(err, ErrTreeRevoked) {
-			return fmt.Errorf("%w: %w", ErrMakerRevoked, err) // it names the key that ended
+		if err := q.askerLive(tx, team, by); errors.Is(err, ErrTreeRevoked) {
+			return fmt.Errorf("%w: %w", ErrMakerRevoked, err) // it holds the key that ended
 		} else if err != nil {
 			return err
 		}
-		if maker == "" && madeBy != "" {
+		if maker == "" && by.ref() != "" {
 			return ErrMakerRevoked // a turn no job holds makes nothing
 		}
 		if maker == "" && signIn {
@@ -270,9 +271,6 @@ func (q *Queue) CreateKeyBy(team, name string, signIn bool, spec policy.Spec, ma
 		if _, err := tx.Exec(`INSERT INTO api_keys (id, team, name, signin, key_hash, created, policy, made_by, by_turn, made_actor, made_due) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, `+nextDue+`)`,
 			k.ID, team, name, signIn, keyHash, nanos(now), col, nullable(maker), nullable(k.ByTurn), string(actor)); err != nil {
 			return fmt.Errorf("queue: keep key: %w", err)
-		}
-		if maker == "" {
-			return builtInsTx(tx, k.ID, true, now)
 		}
 		return nil
 	})
@@ -310,14 +308,9 @@ func rootOf(db rowReader, team string) (string, error) {
 }
 
 // newRootTx makes a root that has no value, in place of one that was
-// revoked. The built-in agents the old root took with it get new keys below
-// it; the person's agents stay ended.
+// revoked. The agents the old root took with it stay ended.
 func newRootTx(tx *sql.Tx, now time.Time) (string, error) {
-	root, err := valuelessKeyTx(tx, "root key", "", "", policy.Root(), nil, now)
-	if err != nil {
-		return "", err
-	}
-	return root, builtInsTx(tx, root, true, now)
+	return valuelessKeyTx(tx, "root key", "", "", policy.Root(), nil, now)
 }
 
 // liveKeys are team's sign-in keys (signIn) or other keys that work: not
@@ -482,8 +475,9 @@ func (q *Queue) Keys(team string) ([]Key, error) {
 }
 
 var (
-	// ErrNotAbove: a key's policy is changed by itself or by a key above it.
-	ErrNotAbove = errors.New("queue: only the key itself or a key above it changes its policy")
+	// ErrNotAbove: a key, and what belongs to one (an agent, an automation, an on), is
+	// changed and ended by that key or by one above it.
+	ErrNotAbove = errors.New("queue: only the key itself or a key above it changes or ends it")
 	// ErrSignInKey: a sign-in's key has no policy to change (*SignInKeyPolicy).
 	ErrSignInKey = errors.New("queue: a sign-in's key holds no policy of its own")
 	// ErrRootKey: the root key's policy is changed by the root key alone.
@@ -525,7 +519,7 @@ func (q *Queue) KeyName(team, id string) (string, error) {
 }
 
 // UpdateKey gives team's key id the policy spec, if it is still at version,
-// asked by by, a key or a turn (DESIGN_policy.md, section 6), in one
+// asked by by (DESIGN_policy.md, section 6), in one
 // transaction. The key itself may only narrow (*KeyWidens). A key above it
 // may set anything the keys above id cover (*policy.Gap), so it can give back
 // what it took away. The root key changes its own as it likes. No other key
@@ -533,13 +527,13 @@ func (q *Queue) KeyName(team, id string) (string, error) {
 //
 // Its key.updated is due with it, one for each change (key_changes). actor is
 // who asks, as the record's by.
-func (q *Queue) UpdateKey(team, id, by string, version int, spec policy.Spec, actor json.RawMessage, now time.Time) (Key, error) {
+func (q *Queue) UpdateKey(team, id string, by *By, version int, spec policy.Spec, actor json.RawMessage, now time.Time) (Key, error) {
 	var out Key
 	err := q.tx(func(tx *sql.Tx) error {
-		if err := live(tx, team, []string{by}); err != nil {
+		if err := q.askerLive(tx, team, by); err != nil {
 			return err
 		}
-		acts, err := actingKey(tx, team, by)
+		acts, err := actingKey(tx, team, by.ref())
 		if err != nil {
 			return err
 		}
@@ -616,8 +610,8 @@ func setLinesTx(tx *sql.Tx, team, id string, spec policy.Spec, actor json.RawMes
 }
 
 // MadeBelow is what a revoke of team's key id would end: the live keys below
-// it, the agents' own among them (id itself too when it is one), oldest first, and the ons it or they
-// registered, themselves or through a turn that acts with one of them.
+// it, the agents' own among them (id itself too when it is one), oldest first, and the
+// ons that belong to it or to one of them.
 func (q *Queue) MadeBelow(team, id string) (keys []Key, ons []On, err error) {
 	all, err := q.Keys(team)
 	if err != nil {
@@ -643,20 +637,28 @@ func (q *Queue) MadeBelow(team, id string) (keys []Key, ons []On, err error) {
 		return nil, nil, err
 	}
 	for _, on := range live {
-		if !Delivers(on.Event) || on.Maker.Ref() == "" {
+		if !Listed(on.Event) {
 			continue
 		}
-		acts, err := actingKey(q.rd, team, on.Maker.Ref())
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		} else if err != nil {
+		of, err := q.onKeys(on)
+		if err != nil {
 			return nil, nil, err
 		}
-		if in[acts] {
+		if slices.ContainsFunc(of, func(key string) bool { return in[key] }) {
 			ons = append(ons, on)
 		}
 	}
 	return keys, ons, nil
+}
+
+// onKeys are the keys on belongs to.
+func (q *Queue) onKeys(on On) ([]string, error) {
+	of, err := column(q.rd, `SELECT name FROM carries WHERE id = ? AND kind = 'key'`, on.ID)
+	if err != nil || len(of) > 0 {
+		return of, err
+	}
+	// Made before ons carried their keys: what it names.
+	return keysOf(q.rd, on.Team, cmp.Or(on.AsksWith(), on.Maker.Ref()))
 }
 
 // openOfKeySQL reads a key's turns not over yet by the index on the key their
@@ -702,7 +704,7 @@ func (q *Queue) OpenWork(team, id string) (turns []Job, ons []On, found bool, er
 		return nil, nil, false, err
 	}
 	for _, on := range live {
-		if Delivers(on.Event) && of[on.Maker.Turn] {
+		if Listed(on.Event) && of[on.Maker.Turn] {
 			ons = append(ons, on)
 		}
 	}
@@ -711,28 +713,33 @@ func (q *Queue) OpenWork(team, id string) (turns []Job, ons []On, found bool, er
 
 // RevokeKey stops team's key id from working, whichever key it is. Its row
 // stays. A key already revoked, or none of that id, is ErrNotFound.
-func (q *Queue) RevokeKey(team, id string, now time.Time) (Key, error) {
-	return q.RevokeKeyBy(team, id, "", nil, now)
+func (q *Queue) RevokeKey(team, id string) (Key, error) {
+	return q.RevokeKeyBy(team, id, nil, nil)
 }
 
-// RevokeKeyBy is RevokeKey asked by by, a key id or turn id: checked in the
+// RevokeKeyBy is RevokeKey asked by by: checked in the
 // same transaction before id is revoked, so a caller whose own key was revoked
 // first gets ErrTreeRevoked and revokes nothing. Revoking one's own live key
-// still succeeds, because by is checked first. actor is who asks, as the
+// still succeeds, because by is checked first. A key ends itself and those below it,
+// no other (ErrNotAbove); by nil is AgentBus itself. actor is who asks, as the
 // record's by.
 //
-// A revoke marks the one key and does nothing else. It and every key below it
-// are refused from their next use, because their chain reaches it (live.go).
-// Running turns finish.
-func (q *Queue) RevokeKeyBy(team, id, by string, actor json.RawMessage, now time.Time) (Key, error) {
+// A revoke marks the one key, and ends the ons that belong to it or to a key below it
+// (endKeyOnsTx). It and every key below it are refused from their next use, because
+// their chain reaches it, and so is what work of theirs sends, makes or would start
+// (live.go). No running turn is stopped.
+func (q *Queue) RevokeKeyBy(team, id string, by *By, actor json.RawMessage) (Key, error) {
 	var k Key
 	err := q.tx(func(tx *sql.Tx) error {
-		if err := live(tx, team, []string{by}); err != nil {
+		if err := q.askerLive(tx, team, by); err != nil {
 			return err
 		}
+		rules := rules(tx, team, by, []string{id})
 		var err error
-		k, err = revokeTx(tx, team, id, actor, now)
-		return err
+		if k, err = q.revokeTx(tx, team, id, actor); err != nil {
+			return err // a key that is not there, first of all
+		}
+		return rules
 	})
 	if err == nil {
 		q.tell()
@@ -740,8 +747,51 @@ func (q *Queue) RevokeKeyBy(team, id, by string, actor json.RawMessage, now time
 	return k, err
 }
 
-// revokeTx marks key id revoked, and its key.revoked due.
-func revokeTx(tx *sql.Tx, team, id string, actor json.RawMessage, now time.Time) (Key, error) {
+// Rules is nil when by may change or end what belongs to
+// keys: the key it acts with is one of them, or above one. ErrNotAbove when not. What
+// belongs to no key is anyone's, and by nil is AgentBus itself. A KeyEnded when by may
+// change nothing any more. Who made a key never changes, so it may be asked before the
+// write, which asks again whether by is live.
+func (q *Queue) Rules(team string, by *By, keys []string) error {
+	if err := q.askerLive(q.rd, team, by); err != nil {
+		return err
+	}
+	return rules(q.rd, team, by, keys)
+}
+
+func rules(db rowReader, team string, by *By, keys []string) error {
+	if by.ref() == "" || len(keys) == 0 {
+		return nil
+	}
+	acts, err := actingKey(db, team, by.ref())
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if ok, err := covers(db, team, acts, key); ok || err != nil {
+			return err
+		}
+	}
+	return ErrNotAbove
+}
+
+// covers says key above is key id, or one above it.
+func covers(db rowReader, team, above, id string) (ok bool, err error) {
+	if above == "" {
+		return false, nil
+	}
+	if err = db.QueryRow(`WITH RECURSIVE up(id) AS (SELECT ?1 UNION SELECT k.made_by FROM up CROSS JOIN api_keys k ON k.id = up.id AND k.team = ?2)
+		SELECT EXISTS (SELECT 1 FROM up WHERE id = ?3)`, id, team, above).Scan(&ok); err != nil {
+		return false, fmt.Errorf("queue: read the keys above a key: %w", err)
+	}
+	return ok, nil
+}
+
+// revokeTx marks key id revoked, and its key.revoked due, and ends the ons that belong
+// to it or to a key below it. Its time is read here, under the lock, so of
+// two ends the first is never the later.
+func (q *Queue) revokeTx(tx *sql.Tx, team, id string, actor json.RawMessage) (Key, error) {
+	now := q.now()
 	k, err := scanKey(tx.QueryRow(`SELECT `+keyCols+` FROM api_keys WHERE id = ? AND team = ? AND revoked IS NULL`, id, team))
 	if errors.Is(err, sql.ErrNoRows) {
 		return k, ErrNotFound
@@ -752,7 +802,7 @@ func revokeTx(tx *sql.Tx, team, id string, actor json.RawMessage, now time.Time)
 	if _, err := tx.Exec(`UPDATE api_keys SET revoked = ?, revoked_actor = ?, revoked_due = `+nextDue+` WHERE id = ?`, nanos(now), string(actor), id); err != nil {
 		return k, fmt.Errorf("queue: revoke key: %w", err)
 	}
-	return k, nil
+	return k, endKeyOnsTx(tx, team, id, now)
 }
 
 // KeyUsed notes that key id was used at now, to the minute.

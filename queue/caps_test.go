@@ -83,7 +83,7 @@ func TestTakeRoutesByConnector(t *testing.T) {
 	none := capsRunner(t, q, nil, nil)
 	other := capsRunner(t, q, nil, &Capabilities{Machine: conB})
 	owner := capsRunner(t, q, nil, &Capabilities{Machine: conA})
-	j := makeJob(t, q, Spec{Harness: "claude", FolderRef: refX, Machine: conA})
+	j := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA})
 	if got := takes(t, q, none); got != "" {
 		t.Fatalf("a runner with no connector took %s", got)
 	}
@@ -100,7 +100,7 @@ func TestTakeRoutesByLabels(t *testing.T) {
 	q, _ := open(t)
 	plain := capsRunner(t, q, []string{"agentbus"}, nil)
 	gpu := capsRunner(t, q, []string{"agentbus", "gpu"}, nil)
-	j := makeJob(t, q, Spec{Harness: "claude", Folder: "/x", Labels: []string{"gpu"}})
+	j := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Labels: []string{"gpu"}})
 	if got := takes(t, q, plain); got != "" {
 		t.Fatalf("a runner without the label took %s", got)
 	}
@@ -130,7 +130,7 @@ func TestTakeRoutesByHarness(t *testing.T) {
 	q, c := open(t)
 	noCodex := capsRunner(t, q, nil, &Capabilities{CLIs: found("claude")})
 	both := capsRunner(t, q, nil, &Capabilities{CLIs: found("claude", "codex")})
-	j := makeJob(t, q, Spec{Harness: "codex", Folder: "/x"})
+	j := makeJob(t, q, Spec{Harness: "codex", AgentID: "codex", AgentBox: "asker", Folder: "/x"})
 	if got := takes(t, q, noCodex); got != "" {
 		t.Fatalf("a runner without codex took %s while another has it", got)
 	}
@@ -142,7 +142,7 @@ func TestTakeRoutesByHarness(t *testing.T) {
 	if _, err := q.RunnerBeat(both.ID, Beat{Generation: 1, Report: &Capabilities{CLIs: found("claude")}}); err != nil {
 		t.Fatal(err)
 	}
-	j2 := makeJob(t, q, Spec{Harness: "codex", Folder: "/x"})
+	j2 := makeJob(t, q, Spec{Harness: "codex", AgentID: "codex", AgentBox: "asker", Folder: "/x"})
 	if got := takes(t, q, noCodex); got != j2.ID {
 		t.Fatalf("with no runner that has codex, %q was taken, want %s", got, j2.ID)
 	}
@@ -153,14 +153,14 @@ func TestTakeRoutesByHarness(t *testing.T) {
 	if _, err := q.db.Exec(`UPDATE runners SET seen = ? WHERE id = ?`, nanos(c.now().Add(-2*RunnerFresh)), stale.ID); err != nil {
 		t.Fatal(err)
 	}
-	j3 := makeJob(t, q, Spec{Harness: "codex", Folder: "/x"})
+	j3 := makeJob(t, q, Spec{Harness: "codex", AgentID: "codex", AgentBox: "asker", Folder: "/x"})
 	if got := takes(t, q, noCodex); got != j3.ID {
 		t.Fatalf("a stale runner's report held the job back: %q", got)
 	}
 
 	// A runner that has not reported its harnesses takes any.
 	fresh := capsRunner(t, q, nil, &Capabilities{OS: "linux"})
-	j4 := makeJob(t, q, Spec{Harness: "claude", Folder: "/x"})
+	j4 := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x"})
 	if got := takes(t, q, fresh); got != j4.ID {
 		t.Fatalf("an unprobed runner took %q", got)
 	}
@@ -205,7 +205,7 @@ func TestAddedColumns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	j, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Folder: "/p/q", Prompt: "hi"}, Links{})
+	j, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/p/q", Prompt: "hi"}, Links{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestHarnessRuleCountsOnlyEligibleRunners(t *testing.T) {
 	q, _ := open(t)
 	owner := capsRunner(t, q, nil, &Capabilities{Machine: conA, CLIs: found("claude")})
 	capsRunner(t, q, []string{"gpu"}, &Capabilities{Machine: conB, CLIs: found("claude", "codex")})
-	j := makeJob(t, q, Spec{Harness: "codex", FolderRef: refX, Machine: conA})
+	j := makeJob(t, q, Spec{Harness: "codex", AgentID: "codex", AgentBox: "asker", FolderRef: refX, Machine: conA})
 	if got := takes(t, q, owner); got != j.ID {
 		t.Fatalf("the folder's runner took %q, want %s", got, j.ID)
 	}
@@ -292,7 +292,7 @@ func TestHarnessRuleCountsOnlyEligibleRunners(t *testing.T) {
 	// count as having the harness.
 	plain := capsRunner(t, q, []string{"cuda"}, &Capabilities{CLIs: found("claude")})
 	capsRunner(t, q, nil, &Capabilities{CLIs: found("codex")})
-	j2 := makeJob(t, q, Spec{Harness: "codex", Folder: "/x", Labels: []string{"cuda"}})
+	j2 := makeJob(t, q, Spec{Harness: "codex", AgentID: "codex", AgentBox: "asker", Folder: "/x", Labels: []string{"cuda"}})
 	if got := takes(t, q, plain); got != j2.ID {
 		t.Fatalf("the only runner with the label took %q, want %s", got, j2.ID)
 	}
@@ -334,7 +334,7 @@ func TestMachineIsTheOnlyKey(t *testing.T) {
 	if err := d.Decode(&Capabilities{}); err == nil {
 		t.Fatal("a strict decode took caps with the old connector key")
 	}
-	b, err = json.Marshal(Spec{Harness: "claude", FolderRef: refX, Machine: conA})
+	b, err = json.Marshal(Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA})
 	if err != nil || !strings.Contains(string(b), `"machine":"`+conA+`"`) || strings.Contains(string(b), "connector") {
 		t.Fatalf("spec: %s, %v", b, err)
 	}

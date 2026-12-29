@@ -19,6 +19,12 @@ func renamePlace(fd *os.File, from string, td *os.File, to string) error {
 	return unix.RenameatxNp(int(fd.Fd()), from, int(td.Fd()), to, unix.RENAME_EXCL)
 }
 
+// renameOver gives the file named from in folder fd the name to in folder td,
+// in place of a file that has it: rename(2), which every disk has.
+func renameOver(fd *os.File, from string, td *os.File, to string) error {
+	return unix.Renameat(int(fd.Fd()), from, int(td.Fd()), to)
+}
+
 // diskOf is the id of the disk that holds path.
 func diskOf(path string) (uint64, error) {
 	var st unix.Stat_t

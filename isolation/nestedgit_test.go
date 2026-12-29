@@ -366,18 +366,13 @@ func forkKeepsNestedRules(t *testing.T, backend string) {
 	folder := t.TempDir()
 	commitIn(t, folder, map[string]string{"top.txt": "top\n", ".gitignore": "vendor/\n"})
 	commitIn(t, filepath.Join(folder, "vendor"), map[string]string{"code.go": "package v\n"})
-	b, s := open(t, backend, folder)
-	name, err := Freeze(s, "cp_1")
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, s := open(t, backend, folder)
 	cb, _ := Get(Copy)
-	f, err := cb.Open(Request{ID: "job_fork", Workdir: s.Workdir, From: s, FromCheckpoint: name})
+	f, err := cb.Open(Request{ID: "job_fork", Workdir: s.Workdir, From: s, FromCheckpoint: "base"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cb.Close(f) })
-	_ = b
 	if read(t, filepath.Join(f.Dir, "vendor", "code.go")) != "package v\n" {
 		t.Fatal("the fork lacks the nested repo's file")
 	}
@@ -491,33 +486,28 @@ func TestCopyOfACloneWithLinkedObjectsGetsNoRepo(t *testing.T) {
 	sameTree(t, "the person's object store", store, before)
 }
 
-// Codex review round 5, P1 1 (2026-12-04): frozen files kept before 0.6.11
-// (Freeze, a copy with no private git, as an overlay) can hold the person's
-// cloned .git, its worktree records and remote naming the person's repo. The
-// load cleans the live copy, not its frozen files, and a fork from them kept
-// that .git. A fork rebuilds each top's repo from whatever its files hold.
-func forkRebuildsAFrozenTop(t *testing.T, opener func(t *testing.T, folder string) (Backend, *Space)) {
+// Codex review round 5, P1 1 (2026-12-04): files of a copy with no private git,
+// as an overlay, can hold the person's cloned .git, its worktree records and
+// remote naming the person's repo. A fork rebuilds each top's repo from
+// whatever its files hold.
+func forkRebuildsTheTop(t *testing.T, opener func(t *testing.T, folder string) (Backend, *Space)) {
 	main := t.TempDir()
 	commitIn(t, main, map[string]string{"a.txt": "a\n", ".gitignore": ".worktrees/\n"})
 	gitDo(t, main, "remote", "add", "origin", main)
 	gitDo(t, main, "worktree", "add", "-q", "-b", "side", filepath.Join(main, ".worktrees", "x"))
 	_, s := opener(t, main)
 	if s.hasShadow() {
-		t.Skip("this backend keeps a private git: a fork is made from it, never from frozen files")
+		t.Skip("this backend keeps a private git: a fork is made from it")
 	}
-	name, err := Freeze(s, "cp_1")
-	if err != nil {
+	top := filepath.Join(s.Dir, ".git")
+	if err := os.RemoveAll(top); err != nil {
 		t.Fatal(err)
 	}
-	frozen := filepath.Join(s.frozenDir(name), ".git")
-	if err := os.RemoveAll(frozen); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := cloneTree(context.Background(), filepath.Join(main, ".git"), frozen); err != nil {
+	if _, _, err := cloneTree(context.Background(), filepath.Join(main, ".git"), top); err != nil {
 		t.Fatal(err)
 	}
 	cb, _ := Get(Copy)
-	f, err := cb.Open(Request{ID: "job_fork", Workdir: s.Workdir, From: s, FromCheckpoint: name})
+	f, err := cb.Open(Request{ID: "job_fork", Workdir: s.Workdir, From: s, FromCheckpoint: "base"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,8 +527,8 @@ func forkRebuildsAFrozenTop(t *testing.T, opener func(t *testing.T, folder strin
 }
 
 // A copy built from a snapshot keeps no private git either: the same holds.
-func TestForkOfASnapshotCopyRebuildsAFrozenTop(t *testing.T) {
-	forkRebuildsAFrozenTop(t, openFromSnapshot)
+func TestForkOfASnapshotCopyRebuildsTheTop(t *testing.T) {
+	forkRebuildsTheTop(t, openFromSnapshot)
 }
 
 // Codex review round 5, P1 3 (2026-12-04): a clone whose repo cannot be

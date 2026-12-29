@@ -199,10 +199,10 @@ func TestACopyTurnsEventsAreGuarded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := readers["C"].reads(data); got != c.c {
+		if _, got := readers["C"].serves(data); got != c.c {
 			t.Errorf("%s: a copy agent reads it: %v, want %v", c.name, got, c.c)
 		}
-		if got := readers["O"].reads(data); got != c.o {
+		if _, got := readers["O"].serves(data); got != c.o {
 			t.Errorf("%s: one whose key forbids nothing reads it: %v, want %v", c.name, got, c.o)
 		}
 	}

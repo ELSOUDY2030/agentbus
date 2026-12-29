@@ -63,7 +63,7 @@ func TestDeliveredResultRunsOnTheSessionsAgent(t *testing.T) {
 		t.Fatalf("into the chief's session: %+v %q %v", sp, why, err)
 	}
 	// The default codex is copy, so this one is delivered into a copy.
-	if sp, why, err = s.deliveredAgent("s_none", queue.Spec{Harness: "codex", Isolate: true}); err != nil || why != "" || sp.Harness != "codex" {
+	if sp, why, err = s.deliveredAgent("s_none", queue.Spec{Harness: "codex", AgentID: "codex", AgentBox: "asker", Isolate: true}); err != nil || why != "" || sp.Harness != "codex" {
 		t.Fatalf("into a session with no agent: %+v %q %v", sp, why, err)
 	}
 	if _, why, err = s.deliveredAgent("s_gone", asking); err != nil || why == "" {

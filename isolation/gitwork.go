@@ -89,6 +89,9 @@ type gitWork struct {
 	// mirrors: each repo folder's scratch work tree, holding the .gitignore
 	// files read so far, at their paths.
 	mirrors map[string]string
+	// merged, when set, answers for the copy's files as an update's merge will
+	// have them (takenIn): known is false for a path the merge does not change.
+	merged func(p string) (b []byte, there, known bool, err error)
 }
 
 // newWork is the rules of the tree root, whose folders' tops are tops; saved,
@@ -126,6 +129,18 @@ func (w *gitWork) close() {
 
 // copyWork is the rules of the copy itself.
 func (s *Space) copyWork(ctx context.Context) (*gitWork, error) {
+	// The repo above a top, as kept at Open or by the update nearest on
+	// the copy's line (upRoot); never looked for above the copy, which is no
+	// folder of the person's.
+	root, err := s.upRoot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.copyWorkUnder(ctx, root)
+}
+
+// copyWorkUnder is copyWork with the repo above each top read from root.
+func (s *Space) copyWorkUnder(ctx context.Context, root string) (*gitWork, error) {
 	tops := []string{""}
 	if len(s.Folders) > 0 {
 		tops = tops[:0]
@@ -171,14 +186,6 @@ func (s *Space) copyWork(ctx context.Context) (*gitWork, error) {
 	if w.rt, err = os.OpenRoot(s.Dir); err != nil {
 		w.close()
 		return nil, errNotRead
-	}
-	// The repo above a top, as kept at Open or by the update nearest on
-	// the copy's line (upRoot); never looked for above the copy, which is no
-	// folder of the person's.
-	root, err := s.upRoot(ctx)
-	if err != nil {
-		w.close()
-		return nil, err
 	}
 	w.up = func(dir string) (*enclosing, error) {
 		if !isTop[dir] {
@@ -537,7 +544,21 @@ func (w *gitWork) ignored(ctx context.Context, paths []string) (map[string]bool,
 			return copyIgnoreFile(filepath.Join(src, filepath.FromSlash(f)), at)
 		}
 		if w.rt != nil {
-			fromTree = func(f, at string) (bool, error) { return copyIgnoreFileIn(w.rt, path.Join(d, f), at) }
+			fromTree = func(f, at string) (bool, error) {
+				if w.merged != nil {
+					b, there, known, err := w.merged(path.Join(d, f, ".gitignore"))
+					if err != nil || known && !there {
+						return false, err
+					}
+					if known {
+						if err := os.MkdirAll(at, 0o700); err != nil {
+							return false, err
+						}
+						return true, os.WriteFile(filepath.Join(at, ".gitignore"), b, 0o600)
+					}
+				}
+				return copyIgnoreFileIn(w.rt, path.Join(d, f), at)
+			}
 		}
 		// At a top, a folder with none in the tree takes the one its
 		// repo's index holds off the disk, as git reads it (offdisk.go).
@@ -749,6 +770,11 @@ func (w *gitWork) readCopy(p, dir string) ([]byte, bool) {
 	q, ok := insideCopy(dir, p)
 	if !ok {
 		return nil, false
+	}
+	if w.merged != nil {
+		if b, there, known, err := w.merged(q); known || err != nil {
+			return b, there && err == nil
+		}
 	}
 	return w.readIn(q)
 }

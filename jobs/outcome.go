@@ -184,7 +184,8 @@ func DiscardedOf(j queue.Job) *event.Discarded {
 // UpdatedOf is what an update job did, from the job and its result res: the
 // workspace.updated it is recorded as. A clean merge carries the new baseline
 // (from) and merged (to) changesets and the folded turns; a conflict carries
-// the files that conflicted and nothing else.
+// the files that conflicted and nothing else. One that finished an earlier update
+// and then met a conflict carries both.
 func UpdatedOf(j queue.Job, res queue.Result) *event.Updated {
 	u := &event.Updated{}
 	if b := j.Links.ApplyBy; b != nil {
@@ -197,14 +198,13 @@ func UpdatedOf(j queue.Job, res queue.Result) *event.Updated {
 		u.TheirsCheckpoint, u.MergedCheckpoint = res.Update.TheirsCheckpoint, res.Update.MergedCheckpoint
 		if len(res.Update.Unresolved) > 0 {
 			u.Result = "merged"
-			u.Unresolved = res.Update.Unresolved
+			u.Unresolved, u.Left = res.Update.Unresolved, res.Update.Left
 		}
 	} else {
 		u.Result = "conflict"
-		if res.Update != nil {
-			u.Conflicts = res.Update.Conflicts
-			u.Unmergeable = res.Update.Unmergeable
-		}
+	}
+	if res.Update != nil {
+		u.Conflicts, u.Unmergeable = res.Update.Conflicts, res.Update.Unmergeable
 	}
 	return u
 }

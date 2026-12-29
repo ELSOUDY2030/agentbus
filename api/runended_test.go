@@ -30,7 +30,7 @@ func TestEndedTurnWithoutRunEndedTakesNextTurn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "k-first", queue.Spec{Harness: "claude", Prompt: "add a test",
+			if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "k-first", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "add a test",
 				FolderRef: ref, Machine: machine, Isolate: true}, queue.Links{}); err != nil {
 				t.Fatal(err)
 			}

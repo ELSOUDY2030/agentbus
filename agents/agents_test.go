@@ -56,7 +56,7 @@ func openAt(t *testing.T, dir string) (*Store, *noted) {
 	if has, err := q.HasKeys(queue.DefaultTeam); err != nil {
 		t.Fatal(err)
 	} else if !has {
-		if _, _, err := q.CreateKey(queue.DefaultTeam, "root", false, policy.Spec{}, "", "hash-of-the-test-root", fixed()); err != nil {
+		if _, _, err := q.CreateKey(queue.DefaultTeam, "root", false, policy.Spec{}, nil, "hash-of-the-test-root", fixed()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -186,21 +186,54 @@ func TestResolveRemoved(t *testing.T) {
 	}
 }
 
-// A new data folder starts with no agents; a turn that names a harness by
-// itself runs it on its own subscription, and is no saved agent.
-func TestBuiltInHarnesses(t *testing.T) {
-	s, _ := openAt(t, t.TempDir())
+// A new data folder starts with no agents, and a harness's name is none: only
+// one somebody saved runs. A command is there with nothing saved, and is no
+// agent: none is saved on it or called by its name.
+func TestAHarnessNameIsNoAgent(t *testing.T) {
+	s, n := openAt(t, t.TempDir())
 	if got := s.List(); len(got) != 0 {
 		t.Fatalf("agents of a new folder: %+v, want none", got)
 	}
-	for _, h := range []string{Claude, Codex, "agy"} {
-		if a, err := s.Resolve(ids.AgentID(h)); err != nil || a.ID != "" || a.Harness != h || a.Access != Subscription {
-			t.Fatalf("a turn naming %s: %+v %v", h, a, err)
+	for _, h := range []string{Claude, Codex, "agy", "opencode"} {
+		if a, err := s.Resolve(ids.AgentID(h)); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a turn naming %s: %+v %v, want ErrNotFound", h, a, err)
 		}
 	}
-	// opencode offers no subscription, so its name alone runs nothing.
-	if a, err := s.Resolve("opencode"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("a turn naming opencode: %+v %v", a, err)
+	if a, err := s.Resolve("shell"); err != nil || a != (Agent{Harness: "shell", Access: "none"}) {
+		t.Errorf("a turn naming shell: %+v %v, want a command", a, err)
+	}
+	var bad *Invalid
+	for _, access := range []string{Subscription, "none"} {
+		if _, err := s.Create(Fields{Name: "Runs", Harness: "shell", Access: access, Mode: "direct"}); !errors.As(err, &bad) || !strings.Contains(bad.Why, "runs commands") {
+			t.Errorf("an agent on the shell with access %s: %v, want it refused", access, err)
+		}
+	}
+	for _, name := range []string{"shell", " Shell "} {
+		if _, err := s.Create(Fields{Name: name, Harness: Claude, Access: Subscription, Mode: "direct"}); !errors.As(err, &bad) || !strings.Contains(bad.Why, "is a command's") {
+			t.Errorf("an agent called %q: %v, want it refused", name, err)
+		}
+	}
+	a, err := s.Create(Fields{Name: "Mine", Harness: Claude, Access: Subscription, Mode: "direct"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(a.ID, Fields{Name: "shell", Harness: Claude, Access: Subscription}); !errors.As(err, &bad) {
+		t.Errorf("an agent renamed shell: %v, want it refused", err)
+	}
+	// A row that was never an agent, which the upgrade left as it ended: its
+	// word is no agent that was removed.
+	if _, err := n.AddAgent(Claude, nil, policy.Spec{}, agentrow.Change{Keys: []string{Claude}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.RemoveAgent(Claude, agentrow.Change{Keys: []string{Claude}}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Open(n, event.Owner{Kind: event.OwnerPerson, ID: "own_0123456789abcdef"}, fixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := again.Resolve(Claude); !errors.Is(err, ErrNotFound) || errors.Is(err, ErrRemoved) {
+		t.Errorf("a row that was no agent: %v, want ErrNotFound", err)
 	}
 }
 

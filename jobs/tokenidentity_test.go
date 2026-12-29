@@ -48,7 +48,7 @@ func TestTurnTokenCarriesTheAgent(t *testing.T) {
 		agent ids.AgentID
 	}{
 		{"a saved agent's turn", "ag_0123456789abcdef"},
-		{"a turn named by harness alone", ""},
+		{"a general agent's turn", "claude"},
 	} {
 		if _, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: c.agent, AgentBox: "none", Folder: "/x", Prompt: "hi"}, queue.Links{}); err != nil {
 			t.Fatal(err)

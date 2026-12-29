@@ -31,6 +31,9 @@ type Needs struct {
 	Secret *SecretNeed  `json:"secret,omitempty" doc:"For an integration whose service takes a secret, always: how to get it. The secret is integration/<package>. Absent: the service takes none."`
 	Runner []RunnerNeed `json:"runner,omitempty" doc:"What a runner's machine must have. AgentBus never installs it."`
 	Policy *policy.Spec `json:"policy,omitempty" doc:"For an agent: the lines the role needs, in the shape a key's policy has: allow and forbid. An agent made from the package gets them on its own key, unless the create sends policy. They only take away: the key that makes the agent must hold each allow line. Absent: the agent keeps every line of the key that makes it."`
+	// Agents and Integrations are an automation's.
+	Agents       []string `json:"agents,omitempty" doc:"For an automation: the saved agents its steps ask, by name. They must exist when it runs; it makes, changes and removes none."`
+	Integrations []string `json:"integrations,omitempty" doc:"For an automation: the integrations its steps and its agents use, by name; one whose tool a step uses must be here. A fact for the person: nothing is added or granted by it."`
 }
 
 // SecretNeed is the secret an integration's service takes.
@@ -77,17 +80,23 @@ func needsOf(m map[string]any, kind string) (*Needs, *Refusal) {
 	if !present {
 		return nil, nil
 	}
-	if kind != KindAgent && kind != KindIntegration {
-		return nil, refuse("needs", "only an agent or an integration package has needs")
+	if kind != KindAgent && kind != KindIntegration && kind != KindAutomation {
+		return nil, refuse("needs", "only an agent, an integration or an automation package has needs")
 	}
 	fields, ok := v.(map[string]any)
 	if !ok {
-		return nil, refuse("needs", "must be an object with secret, runner or policy")
+		return nil, refuse("needs", "must be an object with secret, runner or policy, or for an automation agents and integrations")
 	}
 	var n Needs
 	var r *Refusal
 	for _, k := range sortedKeys(fields) {
 		switch {
+		case kind == KindAutomation && k == "agents":
+			n.Agents, r = namesNeed(fields[k], "needs.agents", "agent")
+		case kind == KindAutomation && k == "integrations":
+			n.Integrations, r = namesNeed(fields[k], "needs.integrations", "integration")
+		case kind == KindAutomation:
+			r = refuse("needs."+k, "is not supported; an automation needs agents and integrations")
 		case k == "policy" && kind == KindAgent:
 			n.Policy, r = policyNeed(fields[k])
 		case k == "policy":

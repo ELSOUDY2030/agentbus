@@ -97,13 +97,9 @@ type Backend interface {
 	// the copy side of Discard. A backend that cannot do it yet returns
 	// ErrNoRestore, and the person's real folder is never touched.
 	RestoreTo(s *Space, name string) error
-	// RollbackUpdate undoes an update whose merged changesets could not be
-	// published. Unlike Discard it must restore the pre-update head, not
-	// preserve an unrecorded merge as a failed Discard preserves edits.
-	RollbackUpdate(s *Space, name string) error
 	// UpdateFrom brings the person's folders as they are now (folders finds
 	// each by its reference) into the copy by a three-way merge: base is the checkpoint the folder last
-	// matched (the last applied one, or Base), the copy's head is "ours", and a
+	// matched (the last applied one, or Base), the copy as it stands, saved first, is "ours", and a
 	// fresh snapshot of the folder is "theirs". A clean merge records the folder
 	// state and the merge as two new checkpoints (UpdateResult.Theirs and
 	// .Merged) and leaves the copy holding the merge; a real conflict changes
@@ -114,7 +110,9 @@ type Backend interface {
 	// (so the folder baseline moves to theirs), and UpdateResult.Unresolved
 	// names them for the agent to resolve. A conflict markers cannot show
 	// (UpdateResult.Unmergeable) makes the merge change nothing, as an update
-	// does, so no side wins silently. A backend that cannot do it returns
+	// does, so no side wins silently. What it did is kept in the copy's private
+	// git (UpdatesBetween), and one that stopped part way is finished by the next
+	// update or turn, never undone. A backend that cannot do it returns
 	// ErrNoUpdate.
 	UpdateFrom(s *Space, base string, folders FolderPaths, merge bool) (UpdateResult, error)
 	// UpdateInTurn is a running turn's own update, made while its agent waits
@@ -180,23 +178,17 @@ type UpdateResult struct {
 	// conflict markers cannot show (binary, a link, removed on one side),
 	// sorted. Clean is false and Conflicts names every conflict.
 	Unmergeable []string
-	// PriorHead is the copy's head checkpoint before the merge (ours). On a
-	// clean merge the copy is advanced to Merged; a caller whose own later step
-	// fails (publishing the changesets, say) resets the copy to PriorHead to undo
-	// the merge, so the copy matches control's unchanged view.
-	PriorHead string
-	// Ours, on UpdateInTurn: the checkpoint of the copy as it stood before
-	// the merge, the merge's first parent.
+	// Ours is the checkpoint of the copy as it stood before the merge, the
+	// merge's first parent.
 	Ours string
-	// Left, on UpdateInTurn: the files changed after the copy was saved,
+	// Left are the files changed after the copy was saved,
 	// which the write did not write over, sorted. They are in Unresolved too.
 	Left []string
-	// Kept, on UpdateInTurn: what paths held when the write replaced them,
+	// Kept is what paths held when the write replaced them,
 	// where it was not what the update had saved. Each is in the copy's
 	// private git, never a file of the copy (KeptContent reads one).
 	Kept []Kept
-	// Finished, on UpdateInTurn: the records of earlier updates this call
-	// finished before it made its own, oldest first. Set with an error too.
+	// Finished are the records of earlier updates this call finished before it made its own, oldest first. Set with an error too.
 	Finished []Update
 }
 
@@ -488,9 +480,6 @@ func (f fallback) Checkpoint(s *Space, name string) (Checkpoint, error) {
 }
 func (f fallback) Checkpoints(s *Space) ([]Checkpoint, error) { return f.own(s).Checkpoints(s) }
 func (f fallback) RestoreTo(s *Space, name string) error      { return f.own(s).RestoreTo(s, name) }
-func (f fallback) RollbackUpdate(s *Space, name string) error {
-	return f.own(s).RollbackUpdate(s, name)
-}
 func (f fallback) UpdateFrom(s *Space, base string, folders FolderPaths, merge bool) (UpdateResult, error) {
 	return f.own(s).UpdateFrom(s, base, folders, merge)
 }

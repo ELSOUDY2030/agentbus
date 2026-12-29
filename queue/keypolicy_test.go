@@ -17,7 +17,7 @@ import (
 
 func madeKey(t *testing.T, q *Queue, name, by string, spec policy.Spec) Key {
 	t.Helper()
-	k, _, err := q.CreateKey(DefaultTeam, name, false, spec, by, "h-"+name, time.Unix(1_800_000_000, 0))
+	k, _, err := q.CreateKey(DefaultTeam, name, false, spec, byRef(by), "h-"+name, time.Unix(1_800_000_000, 0))
 	if err != nil {
 		t.Fatalf("make %s: %v", name, err)
 	}
@@ -51,7 +51,7 @@ func agentKey(t testing.TB, q *Queue, id string) string {
 // setLines gives key id the policy spec, asked by the root.
 func setLines(t testing.TB, q *Queue, id string, version int, spec policy.Spec) {
 	t.Helper()
-	if _, err := q.UpdateKey(DefaultTeam, id, testRoot(t, q).ID, version, spec, nil, time.Unix(1_800_000_100, 0)); err != nil {
+	if _, err := q.UpdateKey(DefaultTeam, id, byRef(testRoot(t, q).ID), version, spec, nil, time.Unix(1_800_000_100, 0)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -86,7 +86,7 @@ func TestAllowStaysAsWrittenInTheStore(t *testing.T) {
 		madeKey(t, q, "loses send", root.ID, policy.Spec{Forbid: lines("send")}).ID: `{"forbid":[{"action":"send"}]}`,
 	}
 	changed := madeKey(t, q, "changed", root.ID, policy.Spec{})
-	if _, err := q.UpdateKey(DefaultTeam, changed.ID, root.ID, 1, policy.Spec{Allow: []policy.Rule{}}, nil, time.Unix(1_800_000_100, 0)); err != nil {
+	if _, err := q.UpdateKey(DefaultTeam, changed.ID, byRef(root.ID), 1, policy.Spec{Allow: []policy.Rule{}}, nil, time.Unix(1_800_000_100, 0)); err != nil {
 		t.Fatal(err)
 	}
 	want[changed.ID] = `{"allow":[]}`
@@ -124,7 +124,7 @@ func TestAKeyHandsDownOnlyWhatItHas(t *testing.T) {
 	reader := madeKey(t, q, "reader", root.ID, policy.Spec{Allow: lines("read", "createKey")})
 	below := madeKey(t, q, "below", reader.ID, policy.Spec{})
 	var gap *policy.Gap
-	if _, _, err := q.CreateKey(DefaultTeam, "writer", false, policy.Spec{Allow: lines("write")}, below.ID, "h-w", time.Now()); !errors.As(err, &gap) || gap.Key != reader.ID {
+	if _, _, err := q.CreateKey(DefaultTeam, "writer", false, policy.Spec{Allow: lines("write")}, byRef(below.ID), "h-w", time.Now()); !errors.As(err, &gap) || gap.Key != reader.ID {
 		t.Fatalf("a write key below a read key: %v, want a gap at %s", err, reader.ID)
 	}
 	if _, err := q.KeyByHash("h-w"); !errors.Is(err, ErrNotFound) {
@@ -141,7 +141,7 @@ func TestUpdateKey(t *testing.T) {
 	child := madeKey(t, q, "child", asst.ID, policy.Spec{Allow: lines("read", "write")})
 	other := madeKey(t, q, "other", root.ID, policy.Spec{})
 	update := func(id, by string, version int, spec policy.Spec) error {
-		_, err := q.UpdateKey(DefaultTeam, id, by, version, spec, nil, time.Unix(1_800_000_100, 0))
+		_, err := q.UpdateKey(DefaultTeam, id, byRef(by), version, spec, nil, time.Unix(1_800_000_100, 0))
 		return err
 	}
 	var widens *KeyWidens
@@ -189,7 +189,7 @@ func TestUpdateKey(t *testing.T) {
 	if err := update("key_0000000000000000", root.ID, 1, policy.Spec{}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("no such key: %v", err)
 	}
-	if _, err := q.RevokeKey(DefaultTeam, asst.ID, time.Now()); err != nil {
+	if _, err := q.RevokeKey(DefaultTeam, asst.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := update(child.ID, root.ID, 3, policy.Spec{}); !errors.Is(err, ErrNotFound) {
@@ -211,7 +211,7 @@ func TestASignInActsAsItsMaker(t *testing.T) {
 	narrow := madeKey(t, q, "narrow", root.ID, policy.Spec{Forbid: lines("send")})
 	signIn := func(hash, by string) Key {
 		t.Helper()
-		if _, _, err := q.CreateKey(DefaultTeam, "cockpit, Dec 24", true, policy.Root(), by, hash, now); err != nil {
+		if _, _, err := q.CreateKey(DefaultTeam, "cockpit, Dec 24", true, policy.Root(), byRef(by), hash, now); err != nil {
 			t.Fatal(err)
 		}
 		k, err := q.KeyByHash(hash)
@@ -230,7 +230,7 @@ func TestASignInActsAsItsMaker(t *testing.T) {
 	if !mayDo(t, q, k.ID, "startTurn", "Agent::x") {
 		t.Fatal("the sign-in starts no turn")
 	}
-	if _, err := q.UpdateKey(DefaultTeam, narrow.ID, root.ID, 1, policy.Spec{Allow: lines("read", "createKey")}, nil, time.Unix(1_800_000_100, 0)); err != nil {
+	if _, err := q.UpdateKey(DefaultTeam, narrow.ID, byRef(root.ID), 1, policy.Spec{Allow: lines("read", "createKey")}, nil, time.Unix(1_800_000_100, 0)); err != nil {
 		t.Fatal(err)
 	}
 	if mayDo(t, q, k.ID, "startTurn", "Agent::x") {
@@ -240,13 +240,13 @@ func TestASignInActsAsItsMaker(t *testing.T) {
 	if made.MadeBy != narrow.ID {
 		t.Fatalf("a key made with the sign-in is made by %s, want %s", made.MadeBy, narrow.ID)
 	}
-	if _, err := q.RevokeKey(DefaultTeam, k.ID, now); err != nil {
+	if _, err := q.RevokeKey(DefaultTeam, k.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := q.Live(DefaultTeam, made.ID); err != nil {
 		t.Errorf("the sign-in ended, and what was made with it too: %v", err)
 	}
-	if _, err := q.RevokeKey(DefaultTeam, root.ID, now); err != nil {
+	if _, err := q.RevokeKey(DefaultTeam, root.ID); err != nil {
 		t.Fatal(err)
 	}
 	if k := signIn("h-back", ""); k.MadeBy == "" || k.MadeBy == root.ID || k.Acts != k.MadeBy || !mayDo(t, q, k.ID, "createKey", "Key::x") {
@@ -257,7 +257,7 @@ func TestASignInActsAsItsMaker(t *testing.T) {
 // runningTurn makes a turn asked with key and starts it on a runner.
 func runningTurn(t *testing.T, q *Queue, r Runner, key Key) Job {
 	t.Helper()
-	j, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Folder: "/f" + key.Name, Prompt: "p"}, Links{KeyID: key.ID, KeyName: key.Name})
+	j, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/f" + key.Name, Prompt: "p"}, Links{KeyID: key.ID, KeyName: key.Name})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestANarrowingReachesTheNextTurn(t *testing.T) {
 	root := testRoot(t, q)
 	own := agentKey(t, q, "claude")
 	running := runningTurn(t, q, r, root)
-	waiting, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Folder: "/later", Prompt: "p"}, Links{KeyID: root.ID})
+	waiting, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/later", Prompt: "p"}, Links{KeyID: root.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,13 +360,13 @@ func TestTheEndOfTheAgentsKeyReachesTheNextTurn(t *testing.T) {
 	r := runner(t, q, 5)
 	own := agentKey(t, q, "claude")
 	running := runningTurn(t, q, r, testRoot(t, q))
-	if _, err := q.RevokeKey(DefaultTeam, own, time.Now()); err != nil {
+	if _, err := q.RevokeKey(DefaultTeam, own); err != nil {
 		t.Fatal(err)
 	}
 	if !mayDo(t, q, running.Turn, "startTurn", "Agent::x") {
 		t.Error("the running turn lost its lines")
 	}
-	_, _, err := q.CreateKey(DefaultTeam, "late", false, policy.Spec{}, running.Turn, "h-late", time.Now())
+	_, _, err := q.CreateKey(DefaultTeam, "late", false, policy.Spec{}, byRef(running.Turn), "h-late", time.Now())
 	var ended *KeyEnded
 	if !errors.Is(err, ErrMakerRevoked) || !errors.As(err, &ended) || ended.ID != own {
 		t.Errorf("the running turn makes a key: %v, want refused, naming %s", err, own)
@@ -382,7 +382,7 @@ func TestTheEndOfTheAgentsKeyReachesTheNextTurn(t *testing.T) {
 func TestARevokeBeforeTheStart(t *testing.T) {
 	q, _ := open(t)
 	r := runner(t, q, 5)
-	j, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Folder: "/f", Prompt: "p"}, Links{KeyID: testRoot(t, q).ID})
+	j, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/f", Prompt: "p"}, Links{KeyID: testRoot(t, q).ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +390,7 @@ func TestARevokeBeforeTheStart(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("take: %v %v", ok, err)
 	}
-	if _, err := q.RevokeKey(DefaultTeam, agentKey(t, q, "claude"), time.Now()); err != nil {
+	if _, err := q.RevokeKey(DefaultTeam, agentKey(t, q, "claude")); err != nil {
 		t.Fatal(err)
 	}
 	if _, cancel, err := q.Start(r.ID, a.ID, a.Number, lease); err != nil || !cancel {
@@ -407,7 +407,7 @@ func TestAnAgentsKeyTakesItsLines(t *testing.T) {
 	q, _ := open(t)
 	reader := madeKey(t, q, "reader", testRoot(t, q).ID, policy.Spec{Allow: lines("read", "createAgent")})
 	add := func(id string, spec policy.Spec) error {
-		_, err := q.AddAgent(id, json.RawMessage(`{"id":"`+id+`"}`), spec, agentrow.Change{Ref: reader.ID, Keys: []string{id}})
+		_, err := q.AddAgent(id, json.RawMessage(`{"id":"`+id+`"}`), spec, agentrow.Change{Asker: byRef(reader.ID), Keys: []string{id}})
 		return err
 	}
 	var gap *policy.Gap
@@ -492,22 +492,22 @@ func TestAnOnAsksWithItsOwnKey(t *testing.T) {
 			return Spec{Harness: "claude", AgentID: "a_1", AgentBox: "none", AgentName: "Writer"}, "", nil
 		}
 		id, why, err := q.deliverResult(DefaultTeam, "on_1", to, maker, work, nil, nil, agent, nil)
-		if err != nil || (id != "") != c.made || !c.made && !strings.Contains(why, asks+" forbid startTurn on Agent::Writer") {
+		if err != nil || (id != "") != c.made || !c.made && why != "the policy refuses startTurn: forbid startTurn on Agent::Writer" {
 			t.Errorf("%s: job %q why %q err %v, want made %v", c.name, id, why, err, c.made)
 		}
 	}
 }
 
 // MadeBelow is what a revoke of a key would end: the keys below it at any
-// depth, and the ons they and the turns of an agent that acts with one of them
-// registered. A turn the key only asked for is not one of them.
+// depth, and the ons they, the turns of an agent that acts with one of them, and the
+// turns they asked for registered, a timer that asks with that agent's key among them.
 func TestMadeBelow(t *testing.T) {
 	q, _ := open(t)
 	root := testRoot(t, q)
 	a := madeKey(t, q, "a", root.ID, policy.Spec{})
 	b := madeKey(t, q, "b", a.ID, policy.Spec{})
 	other := madeKey(t, q, "other", root.ID, policy.Spec{})
-	if _, err := q.AddAgent("a_below", json.RawMessage(`{"id":"a_below"}`), policy.Spec{}, agentrow.Change{Ref: b.ID, Keys: []string{"a_below"}}); err != nil {
+	if _, err := q.AddAgent("a_below", json.RawMessage(`{"id":"a_below"}`), policy.Spec{}, agentrow.Change{Asker: byRef(b.ID), Keys: []string{"a_below"}}); err != nil {
 		t.Fatal(err)
 	}
 	turn := func(agent, folder string) Job {
@@ -523,7 +523,7 @@ func TestMadeBelow(t *testing.T) {
 	for i, c := range []struct {
 		m    Maker
 		ends bool
-	}{{Maker{Key: a.ID}, true}, {Maker{Session: below.Session, Turn: below.Turn}, true}, {Maker{Session: beside.Session, Turn: beside.Turn}, false}, {Maker{Key: other.ID}, false}} {
+	}{{Maker{Key: a.ID}, true}, {Maker{Session: below.Session, Turn: below.Turn}, true}, {Maker{Session: beside.Session, Turn: beside.Turn}, true}, {Maker{Key: other.ID}, false}} {
 		on, err := q.RegisterWatchOn(DefaultTeam, OnTurnCompleted, OnFilter{Session: fmt.Sprintf("s_w%d", i)}, fmt.Sprintf("s_to%d", i), "", "", c.m, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -532,6 +532,11 @@ func TestMadeBelow(t *testing.T) {
 			want[on.ID] = true
 		}
 	}
+	timer, err := q.RegisterTimer(DefaultTeam, Timer{Every: "1h", Key: beside.Spec.AgentKey, Turn: json.RawMessage(`{}`)}, "", "", Maker{Session: beside.Session, Turn: beside.Turn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want[timer.ID] = true
 	names := func(keys []Key) string {
 		var out []string
 		for _, k := range keys {
@@ -564,7 +569,7 @@ func TestMadeBelow(t *testing.T) {
 
 // OpenWork is the turns a key is named on that run or wait, and their ons:
 // none that ended, none of another key, by an index, and for a revoked key
-// too. Reading it stops nothing.
+// too, whose ons have ended. Reading it stops nothing.
 func TestOpenWork(t *testing.T) {
 	q, _ := open(t)
 	r := runner(t, q, 5)
@@ -573,7 +578,7 @@ func TestOpenWork(t *testing.T) {
 	running := runningTurn(t, q, r, key)
 	queued := func(folder string, k Key) Job {
 		t.Helper()
-		j, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Folder: folder, Prompt: "p"}, Links{KeyID: k.ID})
+		j, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: folder, Prompt: "p"}, Links{KeyID: k.ID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -593,18 +598,18 @@ func TestOpenWork(t *testing.T) {
 	}
 	mine := on(running, 1)
 	on(theirs, 2)
-	check := func(when string) {
+	check := func(when string, live int) {
 		t.Helper()
 		turns, ons, found, err := q.OpenWork(DefaultTeam, key.ID)
-		if err != nil || !found || len(turns) != 2 || turns[0].Turn != running.Turn || turns[1].Turn != waiting.Turn || len(ons) != 1 || ons[0].ID != mine {
+		if err != nil || !found || len(turns) != 2 || turns[0].Turn != running.Turn || turns[1].Turn != waiting.Turn || len(ons) != live || live == 1 && ons[0].ID != mine {
 			t.Fatalf("%s: turns %+v, ons %+v, found %v, %v", when, turns, ons, found, err)
 		}
 	}
-	check("a live key")
-	if _, err := q.RevokeKey(DefaultTeam, key.ID, time.Now()); err != nil {
+	check("a live key", 1)
+	if _, err := q.RevokeKey(DefaultTeam, key.ID); err != nil {
 		t.Fatal(err)
 	}
-	check("a revoked key")
+	check("a revoked key", 0)
 	if j := get(t, q, running.ID); j.State != Running || j.CancelRequested {
 		t.Errorf("the running turn after the reads: %+v", j)
 	}
@@ -638,12 +643,12 @@ func TestASignInTakesNoPolicy(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	root := testRoot(t, q)
 	mid := madeKey(t, q, "mid", root.ID, policy.Spec{})
-	k, _, err := q.CreateKey(DefaultTeam, "cockpit, Dec 24", true, policy.Spec{}, mid.ID, "h-browser", now)
+	k, _, err := q.CreateKey(DefaultTeam, "cockpit, Dec 24", true, policy.Spec{}, byRef(mid.ID), "h-browser", now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for who, by := range map[string]string{"itself": k.ID, "the key it holds": mid.ID, "the root": root.ID} {
-		_, err := q.UpdateKey(DefaultTeam, k.ID, by, 1, policy.Spec{Forbid: lines("permissions")}, nil, now)
+		_, err := q.UpdateKey(DefaultTeam, k.ID, byRef(by), 1, policy.Spec{Forbid: lines("permissions")}, nil, now)
 		var signIn *SignInKeyPolicy
 		if !errors.As(err, &signIn) || signIn.Holds != mid.ID {
 			t.Errorf("changed by %s: %v, want refused, naming %s", who, err, mid.ID)
@@ -660,7 +665,7 @@ func TestASignInsStoredLinesBindWhatItMakes(t *testing.T) {
 	for col, reads := range map[string]bool{`{"allow":[{"action":"read"},{"action":"createKey"}]}`: true, `{"forbid":[null]}`: false} {
 		q := keysQueue(t)
 		root := testRoot(t, q)
-		k, _, err := q.CreateKey(DefaultTeam, "cockpit, Dec 24", true, policy.Spec{}, root.ID, "h-browser", time.Unix(1_800_000_000, 0))
+		k, _, err := q.CreateKey(DefaultTeam, "cockpit, Dec 24", true, policy.Spec{}, byRef(root.ID), "h-browser", time.Unix(1_800_000_000, 0))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -17,7 +17,7 @@ import (
 // alone, so a request 0.5 created is found again on 0.6 rather than refused as
 // a key conflict.
 func TestIdempotencyHashStableAcrossMachineKey(t *testing.T) {
-	spec := Spec{Harness: "claude", FolderRef: "fld_0123456789abcdef", Machine: "con_a", Prompt: "hi", Isolate: true}
+	spec := Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: "fld_0123456789abcdef", Machine: "con_a", Prompt: "hi", Isolate: true}
 	b, err := spec.asked().hashBytes()
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func TestIdempotencyHashStableAcrossMachineKey(t *testing.T) {
 // whose token is "first key" after the upgrade, and another of the person's
 // keys sent the retry.
 func TestIdempotencyHashLeavesOutTheAPIKey(t *testing.T) {
-	spec := Spec{Harness: "claude", Folder: "/x", Prompt: "hi"}
+	spec := Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi"}
 	for _, c := range []struct {
 		name     string
 		firstKey string // "" for a turn made before 0.6.15, with no key
@@ -83,7 +83,7 @@ func TestIdempotencyHashLeavesOutTheAPIKey(t *testing.T) {
 // itself, since createAt's comparison with a keyed hash (compat 0.6.17) would
 // also find a job whose hash still held the key, and hide a key left in it.
 func TestIdempotencyHashIsTheSameForEveryKey(t *testing.T) {
-	spec := Spec{Harness: "claude", Folder: "/x", Prompt: "hi"}
+	spec := Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi"}
 	q, _ := open(t)
 	hashes := map[string]string{}
 	for _, c := range []struct {
@@ -115,7 +115,7 @@ func TestIdempotencyHashIsTheSameForEveryKey(t *testing.T) {
 // key, which leaving the key out would otherwise refuse, and sent with
 // another.
 func TestIdempotencyKeyFindsAKeyedTurn(t *testing.T) {
-	spec := Spec{Harness: "claude", Folder: "/x", Prompt: "hi"}
+	spec := Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi"}
 	for _, sameKey := range []bool{true, false} {
 		name := map[bool]string{true: "retried with the same key", false: "retried with another of the person's keys"}[sameKey]
 		t.Run(name, func(t *testing.T) {
@@ -149,7 +149,7 @@ func TestIdempotencyKeyFindsAKeyedTurn(t *testing.T) {
 // the turn. (Before, the key's comparison hashed the folders the retry named,
 // so neither comparison matched and the retry got 409.)
 func TestIdempotencyKeyFindsAKeyedTurnThatAwaitedItsWorkspace(t *testing.T) {
-	spec := Spec{Harness: "claude", FolderRef: "fld_0123456789abcdef", Prompt: "hi"}
+	spec := Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: "fld_0123456789abcdef", Prompt: "hi"}
 	for _, sameKey := range []bool{true, false} {
 		name := map[bool]string{true: "retried with the same key", false: "retried with another of the person's keys"}[sameKey]
 		t.Run(name, func(t *testing.T) {
@@ -182,13 +182,13 @@ func TestIdempotencyKeyFindsAKeyedTurnThatAwaitedItsWorkspace(t *testing.T) {
 // retry names the check it awaits, as the turn was asked, and finds the turn
 // through either key; other fields still get a conflict.
 func TestIdempotencyKeyFindsAKeyedTurnStillAwaitingItsWorkspace(t *testing.T) {
-	asked := Spec{Harness: "claude", Prompt: "hi", Awaits: "job_check"}
+	asked := Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "hi", Awaits: "job_check"}
 	for _, sameKey := range []bool{true, false} {
 		name := map[bool]string{true: "retried with the same key", false: "retried with another of the person's keys"}[sameKey]
 		t.Run(name, func(t *testing.T) {
 			q, _ := open(t)
 			laptop := keyLinks(t, q, "laptop")
-			first, created, err := q.CreateTurnLinked(DefaultTeam, "k1", Spec{Harness: "claude", FolderRef: "fld_0123456789abcdef", Prompt: "hi"}, laptop, nil)
+			first, created, err := q.CreateTurnLinked(DefaultTeam, "k1", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: "fld_0123456789abcdef", Prompt: "hi"}, laptop, nil)
 			if err != nil || !created {
 				t.Fatalf("first: created %v, %v", created, err)
 			}
@@ -214,7 +214,7 @@ func TestIdempotencyKeyFindsAKeyedTurnStillAwaitingItsWorkspace(t *testing.T) {
 // idempotency key, whether the job holds today's hash or a keyed one an
 // older build stored.
 func TestIdempotencyKeyOfAPersonsTurnIsNoAgents(t *testing.T) {
-	spec := Spec{Harness: "claude", Folder: "/x", Prompt: "hi"}
+	spec := Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi"}
 	for _, keyed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "today's hash", true: "a keyed hash"}[keyed], func(t *testing.T) {
 			q, _ := open(t)
@@ -245,11 +245,11 @@ func TestIdempotencyKeyOfAPersonsTurnIsNoAgents(t *testing.T) {
 func TestIdempotencyKeyOfAskedWorkIsNoPersons(t *testing.T) {
 	q, _ := open(t)
 	laptop := keyLinks(t, q, "laptop")
-	lead, _, err := q.CreateTurnLinked(DefaultTeam, "p", Spec{Harness: "claude", Folder: "/x", Prompt: "lead"}, laptop, nil)
+	lead, _, err := q.CreateTurnLinked(DefaultTeam, "p", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "lead"}, laptop, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := Spec{Harness: "claude", Folder: "/x", Prompt: "build it"}
+	spec := Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "build it"}
 	work, created, err := q.CreateTurnLinked(DefaultTeam, "a1", spec, Links{Chain: &Chain{Root: lead.Session, Depth: 1, By: lead.Turn, BySession: lead.Session}}, nil)
 	if err != nil || !created || work.Links.KeyID != laptop.KeyID {
 		t.Fatalf("asked work: created %v, key %q, %v; want laptop's key carried", created, work.Links.KeyID, err)
@@ -269,7 +269,7 @@ func TestIdempotencyKeyOfAskedWorkIsNoPersons(t *testing.T) {
 // job, and every caller gets it.
 func TestIdempotencyKeyMakesOneJobThroughManyKeysAtOnce(t *testing.T) {
 	q, _ := open(t)
-	spec := Spec{Harness: "claude", Folder: "/x", Prompt: "hi"}
+	spec := Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi"}
 	const n = 8
 	links := make([]Links, n)
 	for i := range links {
@@ -308,7 +308,7 @@ func TestIdempotencyKeyMakesOneJobThroughManyKeysAtOnce(t *testing.T) {
 // does not hold is no live key (live.go), so the tests use saved ones.
 func keyLinks(t *testing.T, q *Queue, name string) Links {
 	t.Helper()
-	k, _, err := q.CreateKey(DefaultTeam, name, false, policy.Root(), "", "hash-"+name, q.now())
+	k, _, err := q.CreateKey(DefaultTeam, name, false, policy.Root(), nil, "hash-"+name, q.now())
 	if err != nil {
 		t.Fatal(err)
 	}

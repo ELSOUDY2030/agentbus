@@ -29,13 +29,13 @@ func TestTurnLimitOfAskedWork(t *testing.T) {
 		t.Fatalf("retry of the ask: %v %s (want %s) limit %d", err, again.ID, child.ID, again.Spec.TimeLimit)
 	}
 	for _, m := range []int64{5, 240} {
-		own, _, err := q.CreateTurnLinked(DefaultTeam, "", Spec{Harness: "claude", Folder: "/x", Isolate: true, Prompt: "hi", TimeLimit: m * 60}, links, nil)
+		own, _, err := q.CreateTurnLinked(DefaultTeam, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Isolate: true, Prompt: "hi", TimeLimit: m * 60}, links, nil)
 		if err != nil || own.Spec.TimeLimit != m*60 {
 			t.Fatalf("asked work with its own limit: %v %d, want %d", err, own.Spec.TimeLimit, m*60)
 		}
 	}
 	// The person's own next turn, and a command, get no new limit.
-	next, _, err := q.CreateTurnLinked(DefaultTeam, "", Spec{Harness: "claude", Folder: "/x", Prompt: "hi"}, Links{}, nil)
+	next, _, err := q.CreateTurnLinked(DefaultTeam, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi"}, Links{}, nil)
 	if err != nil || next.Spec.TimeLimit != 0 {
 		t.Fatalf("the person's next turn: %v, limit %d, want none", err, next.Spec.TimeLimit)
 	}
@@ -58,7 +58,7 @@ func TestTurnLimitOfDeliveryAndRetry(t *testing.T) {
 	}
 	links := asked(parent.Session, parent.Turn, parent.Session, 1)
 	// A limit of its own, so the retry's is told from the fixed one.
-	child, _, err := q.CreateTurnLinked(DefaultTeam, "", Spec{Harness: "claude", Folder: "/x", Isolate: true, Prompt: "hi", TimeLimit: 45 * 60}, links, nil)
+	child, _, err := q.CreateTurnLinked(DefaultTeam, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Isolate: true, Prompt: "hi", TimeLimit: 45 * 60}, links, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

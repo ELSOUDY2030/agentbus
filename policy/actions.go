@@ -15,14 +15,17 @@ package policy
 var actions = map[string]Level{
 	"callContext":        Read,
 	"callPiece":          Read,
+	"checkAutomation":    Read,
 	"checkPackage":       Read,
 	"folderHomeFiles":    Read,
 	"getAgent":           Read,
+	"getAutomation":      Read,
 	"getCommand":         Read,
 	"getIntegration":     Read,
 	"getMachineAction":   Read,
 	"getMessage":         Read,
 	"getPackage":         Read,
+	"getRun":             Read,
 	"getRunner":          Read,
 	"getSession":         Read,
 	"getSettings":        Read,
@@ -35,6 +38,7 @@ var actions = map[string]Level{
 	"integrationGitPost": Read,
 	"integrationPost":    Read,
 	"listAgents":         Read,
+	"listAutomations":    Read,
 	"listCosts":          Read,
 	"listFolders":        Read,
 	"listHarnesses":      Read,
@@ -74,9 +78,11 @@ var actions = map[string]Level{
 	"makeFolder":      Write,
 	"refreshModels":   Write,
 	"registerOn":      Write,
+	"runAutomation":   Write,
 	"runCommand":      Write,
 	"startTurn":       Write,
 	"stopCommand":     Write,
+	"stopRun":         Write,
 	"stopTurn":        Write,
 	"updateSession":   Write,
 	"updateWorkspace": Write,
@@ -87,6 +93,7 @@ var actions = map[string]Level{
 	"removeOn":         Delete,
 	"withdrawMessage":  Delete,
 
+	"addAutomation":       Permissions,
 	"addTool":             Permissions,
 	"box":                 Permissions,
 	"approveMachine":      Permissions,
@@ -101,6 +108,7 @@ var actions = map[string]Level{
 	"refuseMachine":       Permissions,
 	"removeAgent":         Permissions,
 	"removeAnthropicKey":  Permissions,
+	"removeAutomation":    Permissions,
 	"removeGeminiKey":     Permissions,
 	"removeIntegration":   Permissions,
 	"removeOpenAIKey":     Permissions,
@@ -196,7 +204,8 @@ const (
 	Model       = "Model"
 	Folder      = "Folder"
 	Box         = "Box"
+	Automation  = "Automation"
 )
 
 // ResourceTypes are the types a line's object names.
-var ResourceTypes = []string{Agent, Session, KeyType, Integration, Model, Folder, Box}
+var ResourceTypes = []string{Agent, Session, KeyType, Integration, Model, Folder, Box, Automation}

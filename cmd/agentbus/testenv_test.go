@@ -209,6 +209,9 @@ func startT(t testing.TB, c config) (*service, error) {
 	if c.mode == modeUp && c.runnerRoot == "" {
 		c.runnerRoot = runnerHomeOf(t, c.home)
 	}
+	if c.home != "" {
+		saveGeneral(t, c.home)
+	}
 	return start(c)
 }
 

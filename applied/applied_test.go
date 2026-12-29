@@ -163,18 +163,20 @@ func TestFoldLeft(t *testing.T) {
 		t.Fatalf("after a snapshot: left %+v, markers %v", s.Left, s.Markers)
 	}
 	planned := f.State().Against()
-	f.Applied("t1", "merged", false, &planned)
+	f.Applied("t1", "merged2", false, &planned)
 	if s := f.State(); len(s.Left) != 2 {
 		t.Fatalf("after a refused apply: left %+v, want them kept", s.Left)
 	}
-	f.Applied("t1", "merged", true, &planned)
-	if s := f.State(); s.Left != nil || s.Markers || s.Update != nil {
+	// The apply wrote u2's merge: what u2 left is still in the copy.
+	still := want[1:]
+	f.Applied("t1", "merged2", true, &planned)
+	if s := f.State(); !reflect.DeepEqual(s.Left, still) || s.Markers || s.Update != nil {
 		t.Fatalf("after an apply: left %+v, markers %v, update %+v", s.Left, s.Markers, s.Update)
 	}
 	h := g
 	planned = g.State().Against()
-	h.Applied("t1", "merged", true, &planned)
-	if s := h.State(); s.Left != nil || s.Markers {
+	h.Applied("t1", "merged2", true, &planned)
+	if s := h.State(); !reflect.DeepEqual(s.Left, still) || s.Markers {
 		t.Fatalf("after an apply planned from a snapshot: left %+v, markers %v", s.Left, s.Markers)
 	}
 	g.Discarded(time.Unix(1, 0), nil)
@@ -210,7 +212,7 @@ func TestFoldApplyResolvesOnlyWhatItWasPlannedAgainst(t *testing.T) {
 		f, planned := beforeApply(t)
 		f.Updated(u2, []string{"t2"}, false, []LeftFile{{Path: "c.txt", Hash: "hc"}, {Path: "a.txt", Hash: "h2"}})
 		f.Changed("t3", "cs3", "cp3")
-		f.Applied("t2", "merged1", true, &planned)
+		f.Applied("t2", "cs2", true, &planned)
 		want := []LeftFile{{Path: "c.txt", Hash: "hc", Update: "u2"}, {Path: "a.txt", Hash: "h2", Update: "u2"}}
 		if s := f.State(); !reflect.DeepEqual(s.Left, want) {
 			t.Fatalf("left %+v, want %+v", s.Left, want)
@@ -221,7 +223,7 @@ func TestFoldApplyResolvesOnlyWhatItWasPlannedAgainst(t *testing.T) {
 		// apply checked was u1's, so u2's still blocks.
 		f, planned := beforeApply(t)
 		f.Updated(u2, []string{"t2"}, false, []LeftFile{{Path: "b.txt", Hash: "hb"}})
-		f.Applied("t2", "merged1", true, &planned)
+		f.Applied("t2", "cs2", true, &planned)
 		want := []LeftFile{{Path: "b.txt", Hash: "hb", Update: "u2"}}
 		if s := f.State(); !reflect.DeepEqual(s.Left, want) {
 			t.Fatalf("left %+v, want %+v", s.Left, want)
@@ -232,7 +234,7 @@ func TestFoldApplyResolvesOnlyWhatItWasPlannedAgainst(t *testing.T) {
 		// them, so the next apply did not check for them.
 		f, planned := beforeApply(t)
 		f.Updated(u2, []string{"t2"}, true, nil)
-		f.Applied("t2", "merged1", true, &planned)
+		f.Applied("t2", "cs2", true, &planned)
 		if s := f.State(); !s.Markers || s.Settled() {
 			t.Fatalf("markers %v after the apply, want u2's to stand", s.Markers)
 		}
@@ -243,14 +245,14 @@ func TestFoldApplyResolvesOnlyWhatItWasPlannedAgainst(t *testing.T) {
 		f, planned := beforeApply(t)
 		f.Updated(u2, []string{"t2"}, false, nil)
 		f.Changed("t3", "cs3", "cp3")
-		f.Applied("t2", "merged1", true, &planned)
+		f.Applied("t2", "cs2", true, &planned)
 		if s := f.State(); s.Update == nil || s.Update.ID() != "u2" {
 			t.Fatalf("update in force %+v, want u2", s.Update)
 		}
 	})
 	t.Run("what it was planned against goes", func(t *testing.T) {
 		f, planned := beforeApply(t)
-		f.Applied("t2", "merged1", true, &planned)
+		f.Applied("t2", "cs2", true, &planned)
 		if s := f.State(); s.Update != nil || s.Markers || s.Left != nil || !s.Settled() {
 			t.Fatalf("after the apply: update %+v, markers %v, left %+v", s.Update, s.Markers, s.Left)
 		}
@@ -259,9 +261,28 @@ func TestFoldApplyResolvesOnlyWhatItWasPlannedAgainst(t *testing.T) {
 		// Fable P3: its event names nothing it was planned against.
 		f, _ := beforeApply(t)
 		f.Updated(u2, []string{"t2"}, true, []LeftFile{{Path: "c.txt"}})
-		f.Applied("t2", "merged1", true, nil)
+		f.Applied("t2", "cs2", true, nil)
 		if s := f.State(); s.Update != nil || s.Markers || s.Left != nil {
 			t.Fatalf("after an older apply: update %+v, markers %v, left %+v", s.Update, s.Markers, s.Left)
+		}
+	})
+	t.Run("a path left stays when the update's merge itself was applied", func(t *testing.T) {
+		// The merge has a.txt and b.txt as the folder does; the copy does not,
+		// and the next turn's changeset holds the copy's.
+		for _, later := range []bool{false, true} {
+			f := &Fold{}
+			f.Changed("t1", "cs1", "cp1")
+			left := []LeftFile{{Path: "a.txt", Hash: "h1"}}
+			f.Updated(UpdateInForce{From: "theirs1", To: "merged1", HeadTurn: "t1", MergedCheckpoint: "u1"}, nil, false, left)
+			planned := f.State().Against()
+			if later {
+				f.Updated(u2, nil, false, nil)
+			}
+			f.Applied("t1", "merged1", true, &planned)
+			left[0].Update = "u1"
+			if s := f.State(); !reflect.DeepEqual(s.Left, left) {
+				t.Fatalf("an update after the plan %v: left %+v, want %+v", later, s.Left, left)
+			}
 		}
 	})
 }

@@ -191,11 +191,11 @@ func TestQueuedTurnOrigin(t *testing.T) {
 	e := newJobsEnv(t)
 	// The asking turn is the person's turn in s_ask: who asked is stored once,
 	// as that turn, and its session is read from its own job.
-	asker, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "codex", Session: "s_ask", Prompt: "ask"}, queue.Links{})
+	asker, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "codex", AgentID: "codex", AgentBox: "asker", Session: "s_ask", Prompt: "ask"}, queue.Links{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	asked, _, err := e.q.CreateTurnLinked(queue.DefaultTeam, "", queue.Spec{Harness: "claude", Prompt: "asked"},
+	asked, _, err := e.q.CreateTurnLinked(queue.DefaultTeam, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "asked"},
 		queue.Links{Chain: &queue.Chain{Root: "s_ask", Depth: 1, By: asker.Turn, BySession: "s_ask"}},
 		nil)
 	if err != nil {

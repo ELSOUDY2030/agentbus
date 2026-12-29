@@ -110,6 +110,7 @@ import (
 	"github.com/staysup/agentbus/cost"
 	"github.com/staysup/agentbus/credentials"
 	"github.com/staysup/agentbus/event"
+	"github.com/staysup/agentbus/gateway"
 	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/packages"
 	"github.com/staysup/agentbus/queue"
@@ -260,13 +261,19 @@ const (
 // control hands such a turn to no runner that does not say it; one of 20 would
 // refuse it as no such session. A remove job's answer says whether a scratch went
 // (queue.RemovedFiles.Scratch), and a storage report has a scratch kind. Control
-// still takes runners of 13 to 20, for every other job.
-const ProtocolVersion = 21
+// still takes runners of 13 to 20, for every other job. 22: a runner reads a
+// call of a server on its own machine from control again before each request
+// (localcall.go), so none leaves once its turn was stopped. One of 20 or 21 reads
+// it once, so control hands it no such call: its next heartbeat ends the call,
+// with why. Control takes no runner before 22 (MinProtocol): since 0.7.6 the runner
+// says what of a copy is recorded and what an update left there, and one of 21
+// does neither, so an apply could miss work or bring older content back.
+const ProtocolVersion = 22
 
-// MinProtocol is the oldest runner protocol control takes. A runner of
-// MinProtocol to ProtocolVersion speaks the same routes and fields; only
-// what a body piece holds differs, and control reads both.
-const MinProtocol = 13
+// MinProtocol is the oldest runner protocol control gives work. An older runner is
+// refused at its take and its sign-in, and its row says to update AgentBus there
+// (refuseProtocol). What it took before control was updated it may still end.
+const MinProtocol = 22
 
 // speaks says control takes a runner of protocol p.
 func speaks(p int) bool { return p >= MinProtocol && p <= ProtocolVersion }
@@ -286,8 +293,8 @@ type Config struct {
 	// report's age is read in (queue.StaleAfter). Zero is
 	// harness.ProbeEvery; a test sets less.
 	ProbeEvery time.Duration
-	// Agents are the saved agents a job's spec.agent names. Nil takes
-	// spec.agent as a harness name, as before saved agents.
+	// Agents are the saved agents, by the ids jobs name in spec.agent_id. Nil
+	// has none.
 	Agents *agents.Store
 	// Packages are those of this release: the one an agent was made from says
 	// how to install what it needs. Nil has none.
@@ -499,8 +506,8 @@ func (s *Server) CloseSession(session string) (queue.Workspace, error) {
 // runner.callLimit, blobs.Client.Answered). It carries no sign-in, and a
 // runner reads only whether it is there.
 const (
-	ReplyHeader  = "X-Agentbus-Reply"
-	ReplyControl = "control"
+	ReplyHeader  = gateway.ReplyHeader
+	ReplyControl = gateway.ReplyControl
 )
 
 // FromControl says whether a reply with header h came from control itself
@@ -1247,13 +1254,13 @@ func (s *Server) take(w http.ResponseWriter, r *http.Request, rn queue.Runner) {
 // AttemptCall is the body of start and heartbeat: the attempt's number.
 type AttemptCall struct {
 	Number int `json:"number"`
-	// Protocol: the runner protocol the runner speaks, from 13. A runner
-	// that sends none (before 13) is given no message's note: it would
-	// neither claim it nor name its sender.
+	// Protocol: the runner protocol the runner speaks.
 	Protocol int `json:"protocol,omitempty"`
-	// Checkpoints, on a heartbeat: the runner's answers to the checkpoints
-	// asked of the attempt's turn (AttemptBeat.Checkpoints).
-	Checkpoints []queue.CheckpointTaken `json:"checkpoints,omitempty"`
+	// Checkpoints is what a runner of 0.7.5 answers a control of 0.7.5 that
+	// asked it for a checkpoint. One cut off with an answer not sent, whose
+	// attempt control then gave up, sends it to this control: refused, it would
+	// never hear that the attempt is over.
+	Checkpoints queue.Retired `json:"checkpoints,omitzero"`
 }
 
 // AttemptStarted is the answer to start.
@@ -1380,7 +1387,7 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request, rn queue.Runner) 
 			default:
 				st.Settings = rules
 			}
-			if st.Notes, err = s.cfg.Queue.AttemptNotes(rn.ID, a.ID, a.Number, b.Protocol >= 13); err != nil {
+			if st.Notes, err = s.cfg.Queue.AttemptNotes(rn.ID, a.ID, a.Number); err != nil {
 				s.queueError(w, err)
 				return
 			}
@@ -1447,10 +1454,6 @@ type AttemptBeat struct {
 	// (queue/turnupdate.go), nil when it made none. The runner merges at the
 	// turn's next main-thread model call.
 	Update *queue.UpdateAsk `json:"update,omitempty"`
-	// Checkpoints are the checkpoints asked of the turn's copy not answered
-	// yet (queue/checkpoints.go). The runner records each now, and answers
-	// on its next heartbeat, which it sends at once.
-	Checkpoints []queue.CheckpointAsk `json:"checkpoints,omitempty"`
 	// LocalCalls are the turn's calls of a server on the runner's own machine
 	// that wait for their answer, by id, each until it has ended (localcall.go).
 	// The runner reads each, makes it once, and posts the answer; one it makes
@@ -1469,16 +1472,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, rn queue.Runn
 		s.queueError(w, err)
 		return
 	}
-	if err := s.cfg.Queue.CheckpointsTaken(rn.ID, r.PathValue("id"), b.Number, b.Checkpoints); err != nil {
-		s.queueError(w, err)
-		return
-	}
-	notes, err := s.cfg.Queue.AttemptNotes(rn.ID, r.PathValue("id"), b.Number, b.Protocol >= 13)
-	if err != nil {
-		s.queueError(w, err)
-		return
-	}
-	asks, err := s.cfg.Queue.AttemptCheckpoints(rn.ID, r.PathValue("id"), b.Number)
+	notes, err := s.cfg.Queue.AttemptNotes(rn.ID, r.PathValue("id"), b.Number)
 	if err != nil {
 		s.queueError(w, err)
 		return
@@ -1488,7 +1482,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, rn queue.Runn
 		s.queueError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, AttemptBeat{LeaseUntil: until, Cancel: c, Notes: notes, Checkpoints: asks, Update: update,
+	writeJSON(w, http.StatusOK, AttemptBeat{LeaseUntil: until, Cancel: c, Notes: notes, Update: update,
 		LocalCalls: s.localWaiting(rn, r.PathValue("id"), b.Protocol)})
 }
 

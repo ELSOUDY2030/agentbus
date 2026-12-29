@@ -20,7 +20,7 @@ func copyTurn(t *testing.T, q *Queue, r Runner, ws, ref string, isolate bool) Jo
 // copyTurnAt is copyTurn, with its attempt.
 func copyTurnAt(t *testing.T, q *Queue, r Runner, ws, ref string, isolate bool) (Job, Attempt) {
 	t.Helper()
-	j, _, err := q.Create(DefaultTeam, KindTurn, "k-"+ws, Spec{Harness: "claude", FolderRef: ref,
+	j, _, err := q.Create(DefaultTeam, KindTurn, "k-"+ws, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: ref,
 		Isolate: isolate, Workspace: ids.WorkspaceID(ws), Prompt: "hi"}, Links{})
 	if err != nil {
 		t.Fatal(err)
@@ -39,14 +39,14 @@ func TestAskUpdateIsHeard(t *testing.T) {
 	q, _ := open(t)
 	r := runner(t, q, 4)
 	queued := job(t, q, "k0")
-	if err := q.AskUpdate(DefaultTeam, queued.Turn); !errors.Is(err, ErrNotFound) {
+	if err := q.AskUpdate(DefaultTeam, queued.Turn, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a queued turn: %v, want ErrNotFound", err)
 	}
 	_, a := take(t, q, r)
 	if _, _, err := q.Start(r.ID, a.ID, a.Number, lease); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.AskUpdate(DefaultTeam, queued.Turn); !errors.Is(err, ErrNoCopy) {
+	if err := q.AskUpdate(DefaultTeam, queued.Turn, nil); !errors.Is(err, ErrNoCopy) {
 		t.Fatalf("a turn on the person's folder: %v, want ErrNoCopy", err)
 	}
 	j, at := copyTurnAt(t, q, r, "w1", "fld_1", true)
@@ -54,7 +54,7 @@ func TestAskUpdateIsHeard(t *testing.T) {
 		t.Fatalf("before an ask: %+v, %v", u, err)
 	}
 	for i := 1; i <= 2; i++ {
-		if err := q.AskUpdate(DefaultTeam, j.Turn); err != nil {
+		if err := q.AskUpdate(DefaultTeam, j.Turn, nil); err != nil {
 			t.Fatal(err)
 		}
 		if u, err := q.AttemptUpdate(r.ID, at.ID, at.Number); err != nil || u == nil || u.Asks != i || u.Base != "" {
@@ -93,7 +93,7 @@ func TestFolderMovedNotesOtherCopies(t *testing.T) {
 // severalTurn is a running turn in workspace ws's copy of several folders.
 func severalTurn(t *testing.T, q *Queue, r Runner, ws string, places ...workspace.Place) Job {
 	t.Helper()
-	j, _, err := q.Create(DefaultTeam, KindTurn, "k-"+ws, Spec{Harness: "claude", Folders: places,
+	j, _, err := q.Create(DefaultTeam, KindTurn, "k-"+ws, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folders: places,
 		Isolate: true, Workspace: ids.WorkspaceID(ws), Prompt: "hi"}, Links{})
 	if err != nil {
 		t.Fatal(err)
@@ -174,9 +174,9 @@ func TestFolderMovedNotesEveryFolder(t *testing.T) {
 func TestApplyWaitsForATurnThatTookInTheFolder(t *testing.T) {
 	q, _ := open(t)
 	rn := capsRunner(t, q, nil, &Capabilities{Wall: testWall(), Machine: conA})
-	first := makeJob(t, q, Spec{Harness: "claude", FolderRef: refX, Machine: conA, Isolate: true})
+	first := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA, Isolate: true})
 	t1 := runJob(t, q, rn, Result{Changeset: hexOf('1')})
-	next := makeJob(t, q, Spec{Harness: "claude", Session: ids.SessionID(first.Session), Isolate: true})
+	next := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(first.Session), Isolate: true})
 	nj, na := take(t, q, rn)
 	if nj.ID != next.ID {
 		t.Fatalf("took %s, want the next turn %s", nj.ID, next.ID)
@@ -189,7 +189,7 @@ func TestApplyWaitsForATurnThatTookInTheFolder(t *testing.T) {
 	if busy, err := q.turnUpdating(DefaultTeam, ws); err != nil || busy {
 		t.Fatalf("before the ask: updating %v, %v", busy, err)
 	}
-	if err := q.AskUpdate(DefaultTeam, nj.Turn); err != nil {
+	if err := q.AskUpdate(DefaultTeam, nj.Turn, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := q.Apply(DefaultTeam, t1.Turn); !errors.Is(err, ErrUpdateInTurn) {
@@ -217,9 +217,9 @@ func TestApplyWaitsForATurnThatTookInTheFolder(t *testing.T) {
 func TestAskUpdateWaitsForAnApply(t *testing.T) {
 	q, _ := open(t)
 	rn := capsRunner(t, q, nil, &Capabilities{Wall: testWall(), Machine: conA})
-	first := makeJob(t, q, Spec{Harness: "claude", FolderRef: refX, Machine: conA, Isolate: true})
+	first := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA, Isolate: true})
 	t1 := runJob(t, q, rn, Result{Changeset: hexOf('1'), Checkpoint: "cp1"})
-	next := makeJob(t, q, Spec{Harness: "claude", Session: ids.SessionID(first.Session), Isolate: true})
+	next := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(first.Session), Isolate: true})
 	nj, na := take(t, q, rn)
 	if nj.ID != next.ID {
 		t.Fatalf("took %s, want the next turn %s", nj.ID, next.ID)
@@ -231,11 +231,11 @@ func TestAskUpdateWaitsForAnApply(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("apply: %v %v", created, err)
 	}
-	if err := q.AskUpdate(DefaultTeam, nj.Turn); !errors.Is(err, ErrApplyBusy) {
+	if err := q.AskUpdate(DefaultTeam, nj.Turn, nil); !errors.Is(err, ErrApplyBusy) {
 		t.Fatalf("an ask while the apply runs: %v, want ErrApplyBusy", err)
 	}
 	endApply(t, q, rn, Finished, "", Result{Apply: &ApplyResult{Files: []string{"a.txt"}}})
-	if err := q.AskUpdate(DefaultTeam, nj.Turn); err != nil {
+	if err := q.AskUpdate(DefaultTeam, nj.Turn, nil); err != nil {
 		t.Fatalf("an ask once the apply ended: %v", err)
 	}
 	again, created, err := q.Apply(DefaultTeam, t1.Turn)

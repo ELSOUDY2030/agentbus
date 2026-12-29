@@ -51,13 +51,13 @@ const specIntro = "agentbus runs on your machine, between your coding agents and
 	"- Runners talk to this service through the runner protocol, under `/api/v0/runner/`. It is described on its own, at `/api/v0/runner/openapi.json`, and is not a public promise.\n" +
 	"- A turn started by `POST /api/v0/turns` gets its own token, in its agent CLI's environment as `AGENTBUS_TOKEN`, the same for every agent, so a shell the agent starts can read it too; " +
 	"beside it, `AGENTBUS_URL` is this service's address as the turn's runner reaches it (never plain http to a host off the runner's machine), to which a turn joins a path the API hands it, such as an integration's `remote`; " +
-	"its harness's client of the tool server (`POST /api/v0/mcp`) sends it. An agent reaches AgentBus through tools only: the apps, `read_api`, which makes one GET on this API with the turn's token, and `call_api`, which makes any one call. " +
+	"its harness's client of the tool server (`POST /api/v0/mcp`) sends it. An agent reaches AgentBus through tools only: `ask_agent` and the like, `read_api`, which makes one GET on this API with the turn's token, and `call_api`, which makes any one call. " +
 	"What any token may do is decided by one function, for keys and turns alike: by the lines of the key it acts with and of every key above it (made_by), from the root key down. A key's allow list keeps only what it names (absent, it keeps everything above it; empty, nothing), a forbid takes away and wins. A turn acts with its agent's own key, whoever asked for it, with the lines that key had when the turn started, so a change reaches the agent's next turn. Its mode allows and refuses no action. A refusal is a 403 with the action, the object, the line that refused, whose act it was (side) and the keys that decided (chain), and one `action.refused` event says the same. " +
 	"A line on a session holds for everything in it: its turns, their record, diff, changes and stop, its events, the ons it watches or is delivered, and the workspace that holds it. All of them are decided on the session, once. Starting a turn is decided on its agent, in a session that goes on too. A list or the event stream leaves out what it may not read; a named one is refused. " +
 	"The mode says only where a turn's edits land: in the folder as it is (direct), or in a copy. A turn that works in a copy puts work only in its own workspace and the workspaces its session made, and has only its own workspace's folders. No call waits for a person: it is allowed or refused at once. " +
 	"Every operation names its level in `x-agentbus-level`: read, write, delete, send or permissions, and in `x-agentbus-session` how it finds the session it is decided on: path (its {id} is the session), turn (its {id} is a turn, in its session), query (the session query; without one, each item), body (the body or the record names it), items (each item of a list), workspace (its {id} is a workspace: every session in it), or none. " +
 	"An operation that carries calls of their own (the tool server, a machine action, an integration's paths) is at read and says `x-agentbus-level-per-call`: each call is decided by its own. " +
-	"Any turn sends work only to its own session and the sessions in its branch: those its session opened, and those below them. Each operation says what a turn token may do there. " +
+	"Any turn sends work only to its own session and the sessions that belong to its agent's key: those its agent's turns opened, in any session, and those opened by the work they asked for. Each operation says what a turn token may do there. " +
 	"A result it asks for comes back to a session as a later turn. The token stops working when the turn's child exits. " +
 	"An asked turn finds who asked it in its instructions and in its own turn's origin. " +
 	"Its copy does not hold the asker's unapplied changes: read them through this API.\n" +
@@ -82,7 +82,7 @@ const runnerTokenDoc = "Runner protocol: called by a runner, never by the cockpi
 var (
 	docSessionQuery = "A turn token may call this: without session, it is on every session, and holds what its key may read. " + turnReads
 	docTurn         = "A turn token may call this for a turn of a session its key may read, by the turn id alone. " + turnReads
-	docAsk          = "A turn token may call this to start a turn in its own session or one in its branch: a new one it opened (POST /api/v0/sessions), or one that already ran. " +
+	docAsk          = "A turn token may call this to start a turn in its own session or one that belongs to its agent's key: a new one it opened (POST /api/v0/sessions), or one that already ran. " +
 		"The result comes back only when asked for: an on over the session (POST /api/v0/ons), registered before the turn. " + askTimeLimit
 	docStop         = "A turn token may stop a turn of any session, unless its key says no. " + turnReads
 	docAnyRead      = "A turn token may call this too."
@@ -116,6 +116,13 @@ var (
 // turn's token, by operationId: what the agent's grant may do there. An
 // operation an agent's grant cannot call adds nothing.
 var turnTokenDoc = map[string]string{
+	"addAutomation":      "A turn token checks a file with dry_run as its key's lines allow checkAutomation, and adds one as they allow addAutomation, at permissions.",
+	"listAutomations":    "A turn token is shown the automations its key's lines let it list.",
+	"getAutomation":      "A turn token reads one as its key's lines allow getAutomation on it.",
+	"runAutomation":      "A turn token runs one as its key's lines allow runAutomation on it, and hears the result in its session.",
+	"listRuns":           "A turn token is shown the runs of the automations its key's lines allow getRun on.",
+	"getRun":             "A turn token reads a run as its key's lines allow getRun on its automation.",
+	"stopRun":            "A turn token stops a run as its key's lines allow stopRun on its automation, its own step's run too.",
 	"listTurns":          docSessionQuery,
 	"getTurn":            docTurn,
 	"turnDiff":           docTurn,
@@ -218,7 +225,7 @@ var constraints = map[string]func(*openapi3.Schema){
 	// AgentRequest (PUT) and NewAgent (POST) share the same field rules
 	// (registered once in init below); only mode differs.
 	"SavedAgent.mode":    modeEnum,
-	"SavedAgent.box":     func(s *openapi3.Schema) { s.Enum = []any{policy.BoxNone} },
+	"SavedAgent.box":     func(s *openapi3.Schema) { s.Enum = []any{policy.BoxNone, policy.BoxAsker} },
 	"SavedAgent.harness": nameAgentHarnesses,
 	"AgentRequest":       closed,
 	"AgentRequest.mode": func(s *openapi3.Schema) {
@@ -237,6 +244,12 @@ var constraints = map[string]func(*openapi3.Schema){
 		// with is read only with from.
 		noWith := &openapi3.SchemaRef{Value: &openapi3.Schema{Required: []string{"with"}}}
 		s.AnyOf = openapi3.SchemaRefs{{Value: &openapi3.Schema{Required: whole, Not: noWith}}, {Value: &openapi3.Schema{Required: []string{"from"}}}}
+	},
+	// A tool of one's own, whole, or from alone.
+	"NewTool": func(s *openapi3.Schema) {
+		closed(s)
+		own := []string{"name", "description", "inputs", "run"}
+		s.OneOf = openapi3.SchemaRefs{{Value: &openapi3.Schema{Required: own}}, {Value: &openapi3.Schema{Required: []string{"from"}}}}
 	},
 	"NewAgent.with": func(s *openapi3.Schema) {
 		s.Type = &openapi3.Types{"object"}
@@ -273,7 +286,7 @@ func init() {
 		"model":   pattern(runModel.String()),
 		"box": func(s *openapi3.Schema) {
 			s.Type = &openapi3.Types{"string", "null"}
-			s.Enum = []any{"", policy.BoxNone, nil}
+			s.Enum = []any{"", policy.BoxNone, policy.BoxAsker, nil}
 		},
 		"key_env": pattern(agents.KeyEnvShape()),
 	}
@@ -416,7 +429,7 @@ func fieldsOf(t reflect.Type) []reflect.StructField {
 	var out []reflect.StructField
 	for i := range t.NumField() {
 		f := t.Field(i)
-		if f.Tag.Get("json") == "-" {
+		if f.Tag.Get("json") == "-" || !f.Anonymous && !f.IsExported() { // JSON has neither
 			continue
 		}
 		if f.Anonymous && f.Tag.Get("json") == "" && f.Type.Kind() == reflect.Struct {
@@ -905,7 +918,7 @@ const runnerIntro = "How a runner, the one program of each machine, talks to con
 	"`register` is for the built-in runner of `agentbus up` alone, with an enrollment token that `up` makes at each start, keeps in memory and never writes. " +
 	"A removed runner's token works no more; `agentbus join` on that machine asks to join again. The cockpit never calls these routes. " +
 	"A runner pulls work and is never called, so it works behind NAT.\n\n" +
-	"**Versions.** The protocol version is 6. Register, login and every take carry `protocol`, and a runner of another version is refused with 400, so a runner already running when control is upgraded stops at its next take. " +
+	"**Versions.** Register, login and every take carry `protocol`. A runner that speaks an older one than control takes is refused with 400 and gets no work until AgentBus is updated there; so is a newer one. " +
 	"A runner also refuses a control older than itself. A route added without a version change is additive: an older runner never calls it (the decision read, 0.6.1). " +
 	"Run the same agentbus release on both sides.\n\n" +
 	"**Attempts and leases.** Every call after take names its attempt id and number. A call for an attempt that is not current gets 409 with `stale: true`, and the runner stops that turn. " +

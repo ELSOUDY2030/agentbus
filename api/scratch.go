@@ -8,7 +8,6 @@ import (
 	"net/http"
 
 	"github.com/staysup/agentbus/agents"
-	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/ids"
 	"github.com/staysup/agentbus/policy"
 	"github.com/staysup/agentbus/queue"
@@ -20,10 +19,6 @@ import (
 // changes only by an apply, and a turn with no box can write it (queue/box.go).
 const turnUnboxedRefused = "a turn that works in a copy cannot ask an agent that runs with no box (box: none) to work in a session with no folder: " +
 	"with no box it could write past the copy. Ask an agent that runs in the box, or ask the person"
-
-// NoWorkspace answers a turn of a session with no folder that asks for a copy of
-// its own work: there is none to take, and nothing was made.
-type NoWorkspace struct{}
 
 // scratchPlace is where a session with no folder works, as a workspace the
 // checks of a session's place read: its id is the owner's, the session whose
@@ -58,36 +53,6 @@ func placeOn(spec *queue.Spec, w store.Workspace, owner ids.SessionID) {
 	}
 	spec.FolderRef, spec.Folders, spec.Machine = w.FolderRef, Places(w), w.Machine
 	spec.Isolate, spec.Fork, spec.Asked = w.Sandbox, ForkOf(w), w.Asked
-}
-
-// planScratch plans the session a first turn with no folder opens. Asked by a
-// turn whose own session has no folder, it shares that session's scratch, and
-// so its line and its runner; any other has a scratch of its own.
-func (a *API) planScratch(w http.ResponseWriter, c *caller, body SessionRequest, own agents.Agent, plan *sessionPlan, done func(CreateSessionResponse)) {
-	asker := c.origin()
-	askerSession := ""
-	var owner ids.SessionID
-	if asker != nil {
-		askerSession = asker.Session
-		var err error
-		if owner, _, err = a.cfg.Store.ScratchOf(ids.SessionID(askerSession)); err != nil {
-			a.internal(w)
-			return
-		}
-	}
-	hash := requestHash("scratch", askerSession, "agent="+string(body.Agent))
-	id := queue.NewID("")
-	if body.IdempotencyKey != "" {
-		// From the key, as openSession's plan: two sends plan one session.
-		id = requestHash("turn session", body.IdempotencyKey, hash)[:16]
-	}
-	a.planSession(w, c, body, &own, asker, hash, id, plan, func() (event.Event, bool) {
-		if owner == "" {
-			owner = ids.SessionID(id)
-		}
-		plan.workspace, plan.scratch = scratchPlace(owner), owner
-		return event.Event{ID: "sc_" + id, Kind: event.SessionCreated, Time: a.cfg.Now().UTC(), Session: id, Workspace: string(owner), Origin: asker}, true
-	}, done)
 }
 
 // mayAskUnboxed holds a turn token's turn into scratch to the promise of the

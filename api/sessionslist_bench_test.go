@@ -75,7 +75,7 @@ func newBigList(tb testing.TB, bigTurns, small int) *bigList {
 		}
 		code := 0
 		add(event.Event{Kind: event.RunEnded, Session: sess, Turn: tid, Hold: hold, ExitCode: &code})
-		j, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Folder: "/f", Session: ids.SessionID(sess), Prompt: "do it"}, queue.Links{})
+		j, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/f", Session: ids.SessionID(sess), Prompt: "do it"}, queue.Links{})
 		if err != nil {
 			tb.Fatal(err)
 		}

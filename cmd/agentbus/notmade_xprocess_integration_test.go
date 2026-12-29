@@ -33,7 +33,7 @@ func TestXProcTerminalSessionTurnsEndFailed(t *testing.T) {
 	loginFake(t)
 	folder := realTemp(t)
 	env := append(ownEnv(t).Environ(),
-		"AGENTBUS_HOME="+home,
+		usedHome(t, home),
 		"PATH="+fakeAgentDir(t, "claude")+string(os.PathListSeparator)+ownEnv(t).Getenv("PATH"),
 		"ABTEST_FAKE_AGENT=1",
 		"ANTHROPIC_BASE_URL=", "OPENAI_BASE_URL=",

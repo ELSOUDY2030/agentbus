@@ -138,7 +138,7 @@ const retryOwner = "own_00000000000000aa"
 func TestUnreachedTurnIsContinued(t *testing.T) {
 	e := newRetryEnvOn(t, testWall)
 	chain := &queue.Chain{Root: "s_root", Depth: 1, By: "t_asker", BySession: "s_root"}
-	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "build it"},
+	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "build it"},
 		queue.Links{Chain: chain}); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestOnlyAnUnreachedVendorIsContinued(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newRetryEnv(t)
-			if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{}); err != nil {
+			if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x"}, queue.Links{}); err != nil {
 				t.Fatal(err)
 			}
 			got := e.run(t, tc.finish, func(j queue.Job) {
@@ -232,7 +232,7 @@ func TestOnlyAnUnreachedVendorIsContinued(t *testing.T) {
 func TestUnreachedTriesEndAtTheLimit(t *testing.T) {
 	e := newRetryEnv(t)
 	e.q.SetRetry(queue.RetryPolicy{First: time.Nanosecond, Most: 4 * time.Nanosecond, Tries: 3})
-	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{}); err != nil {
+	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x"}, queue.Links{}); err != nil {
 		t.Fatal(err)
 	}
 	unreached := func(j queue.Job) { e.call(t, j, 1, 502, gateway.Unreached) }
@@ -271,14 +271,14 @@ func TestUnreachedRetryOfDeliveredResultStaysDelegated(t *testing.T) {
 	// A session an agent started: its first turn is asked work, in another
 	// tree than the session.
 	chain := &queue.Chain{Root: "s_root", Depth: 1, By: "t_asker", BySession: "s_root"}
-	first, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{Chain: chain})
+	first, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x"}, queue.Links{Chain: chain})
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.run(t, queue.Finish{Status: queue.Finished}, nil)
 	// A result the main token's on delivers into it, in the session's own
 	// tree (deliverResult): delegated, with no By.
-	res, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "the result",
+	res, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "the result",
 		Session: ids.SessionID(first.Session)}, queue.Links{Chain: &queue.Chain{Root: "s_root", Depth: 1},
 		ResultOf: &queue.ResultOf{Job: "job_x", Kind: queue.KindTurn, Turn: "t_x"}})
 	if err != nil {
@@ -324,7 +324,7 @@ func TestOneGoOnTurnPerSession(t *testing.T) {
 		}
 		return out
 	}
-	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "build it"}, queue.Links{}); err != nil {
+	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "build it"}, queue.Links{}); err != nil {
 		t.Fatal(err)
 	}
 	first := e.run(t, agentFailed, unreached)
@@ -344,7 +344,7 @@ func TestOneGoOnTurnPerSession(t *testing.T) {
 		if i != 2 {
 			links.ResultOf = &queue.ResultOf{Job: "job_x" + string(rune('0'+i)), Kind: queue.KindTurn, Turn: "t_x" + string(rune('0'+i))}
 		}
-		if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "more",
+		if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "more",
 			Session: ids.SessionID(session)}, links); err != nil {
 			t.Fatal(err)
 		}
@@ -481,13 +481,13 @@ func TestUnreachedTurnContinuesOnTheSessionsAgentNow(t *testing.T) {
 	}
 }
 
-// A continued turn asks for its box as its agent does now. One on no saved agent
-// has none to read, and keeps the ask of the turn it continues.
+// A continued turn asks for its box as its agent does now. One of box
+// asker keeps the box whoever asked gave it: none for the person.
 func TestAContinuedTurnsBox(t *testing.T) {
 	for _, c := range []struct{ agent, was, now, want string }{
 		{"a_builder", "none", "none", "none"},
 		{"a_builder", "none", "", ""},
-		{"", "none", "", "none"},
+		{"a_builder", "asker", "asker", "none"},
 	} {
 		e := newRetryEnv(t)
 		e.q.ReadRetryAgentWith(func(ids.SessionID, queue.Spec) (queue.Spec, string, error) {

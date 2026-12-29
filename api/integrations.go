@@ -380,9 +380,10 @@ func (a *API) createIntegration(w http.ResponseWriter, r *http.Request) {
 	rec.Added = a.cfg.Now().UTC()
 	// Bound to no secret, even with one of its name kept: a secret goes to a
 	// service only once it is set for the integration that is added.
+	c := integrationCaller(r)
 	hold := toolsHold{a: a}
 	defer hold.end()
-	if a.integrationFailed(w, a.cfg.Integrations.Add(integrationCaller(r), rec, func() error {
+	if a.integrationFailed(w, r, a.cfg.Integrations.Add(c, rec, func() error {
 		hold.start()
 		return a.namesFree(rec)
 	})) {
@@ -392,11 +393,11 @@ func (a *API) createIntegration(w http.ResponseWriter, r *http.Request) {
 	a.syncIntegrations(a.cfg.Integrations.List())
 	hold.end()
 	if a.recordIntegrations() != nil {
-		a.integrationFailed(w, errAddNotRecorded)
+		a.integrationFailed(w, r, errAddNotRecorded)
 		return
 	}
 	v, err := a.checkIntegration(r, rec)
-	if a.integrationFailed(w, err) {
+	if a.integrationFailed(w, r, err) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, v)
@@ -439,7 +440,7 @@ func (a *API) checkIntegration(r *http.Request, rec integration.Record) (Integra
 
 // integrationCaller is r's caller as a change of an integration names it.
 func integrationCaller(r *http.Request) integration.Caller {
-	return integration.Caller{Ref: callerRef(r), By: actorOf(r)}
+	return integration.Caller{Asker: askedBy(r), By: actorOf(r)}
 }
 
 // toolsHold is toolsMu held over the end of a change of an integration: taken
@@ -668,22 +669,22 @@ func (a *API) removeIntegration(w http.ResponseWriter, r *http.Request, id strin
 		}
 		return a.cfg.Secrets.Remove(sec, credentials.Write{By: c.By, Expect: credentials.Expect{Any: true}})
 	})
-	if a.integrationFailed(w, err) {
+	if a.integrationFailed(w, r, err) {
 		return
 	}
 	a.logKey("integration.removed name=%s", id)
 	a.syncIntegrations(a.cfg.Integrations.List())
 	hold.end()
 	if a.recordIntegrations() != nil {
-		a.integrationFailed(w, errRemoveNotRecorded)
+		a.integrationFailed(w, r, errRemoveNotRecorded)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // integrationFailed answers err, if there is one, and says whether it did.
-func (a *API) integrationFailed(w http.ResponseWriter, err error) bool {
-	if writeRevoked(w, err) {
+func (a *API) integrationFailed(w http.ResponseWriter, r *http.Request, err error) bool {
+	if a.writeKeyEnded(w, r, err) {
 		return true
 	}
 	if err == nil {
@@ -753,13 +754,32 @@ func (a *API) syncIntegrations(list []integration.Record) {
 // edge is the integrations' edge for c's calls: control's secret store, and for a
 // local server the runner of c's turn.
 func (a *API) edge(c *caller) *integration.Edge {
-	e := &integration.Edge{Secrets: a.cfg.Secrets, Via: a.cfg.IntegrationVia, Version: a.cfg.Build.Version}
+	e := &integration.Edge{Secrets: a.cfg.Secrets, Via: a.cfg.IntegrationVia, Version: a.cfg.Build.Version, Live: a.mayStillSend(c)}
 	if c.Turn != "" && a.cfg.LocalCall != nil {
 		e.Local = func(ctx context.Context, call integration.LocalCall) (integration.LocalAnswer, string, error) {
 			return a.cfg.LocalCall(ctx, c.Turn, call)
 		}
 	}
 	return e
+}
+
+// mayStillSend is integration.Live for c: c's own answer (caller.live), in words that
+// name no key, as the record keeps them (integration.completed).
+func (a *API) mayStillSend(c *caller) integration.Live {
+	return func() string {
+		err := c.live(a)
+		switch {
+		case err == nil:
+			return ""
+		case errors.Is(err, queue.ErrTurnStopped):
+			return "this turn was stopped"
+		case errors.Is(err, queue.ErrRunEnded):
+			return runOver
+		case errors.Is(err, queue.ErrTreeRevoked):
+			return keyEndedWhy
+		}
+		return "whether this caller may still send could not be read"
+	}
 }
 
 // noRunner is why c calls no tool of rec, or "": rec's server is on a runner's
@@ -835,27 +855,41 @@ type integrationCall struct {
 	// form's: the bytes of the turn's request that went up.
 	repo string
 	sent int64
+	// step is the step of a run that makes the call; nil for any other caller.
+	step *event.Origin
 }
 
 func (a *API) newIntegrationCall(r *http.Request, c *caller, rec integration.Record, name, kind string) *integrationCall {
-	return &integrationCall{a: a, r: r, g: &c.Grant, rec: rec, name: name, kind: kind, id: "ic_" + randomHex(8), start: a.cfg.Now(), by: jobs.EventBy(c.actor())}
+	ic := &integrationCall{a: a, r: r, g: &c.Grant, rec: rec, name: name, kind: kind, id: "ic_" + randomHex(8), start: a.cfg.Now(), by: jobs.EventBy(c.actor())}
+	if c.step != nil {
+		ic.step = c.origin()
+	}
+	return ic
 }
 
 func (ic *integrationCall) event(kind event.Kind) event.Event {
 	// By is the resolved caller: the key's person, or the turn's agent
 	// (review P2, 2026-12-21: a key's call recorded no by).
-	return event.Event{ID: newEventID(), Kind: kind, Time: ic.a.cfg.Now().UTC(), Session: ic.g.Session, Turn: ic.g.Turn,
+	return event.Event{ID: newEventID(), Kind: kind, Time: ic.a.cfg.Now().UTC(), Session: ic.g.Session, Turn: ic.g.Turn, Origin: ic.step,
 		Integration: ic.rec.Name, ToolName: ic.name, ToolID: ic.id, IntegrationKind: ic.kind, Secret: ic.rec.Secret, SecretVersion: ic.rec.SecretVersion, By: ic.by, Repository: ic.repo, IntegrationSent: ic.sent}
 }
 
-// requested records integration.requested, if the turn's token is live:
-// false once it answered 401's words.
+// requested records integration.requested, unless the caller is a key that has ended
+// (whileRuns). Whether the
+// caller may still send is asked again as each request leaves
+// (integration.Edge.Live): a call of which none did has a completed that says so.
 func (ic *integrationCall) requested() error {
 	e := ic.event(event.IntegrationRequested)
-	err := ic.a.withLive(ic.r, func() error {
+	write := func() error {
 		_, _, err := ic.a.cfg.Store.Append(e)
 		return err
-	})
+	}
+	var err error
+	if ic.step != nil {
+		err = write() // the edge asks for all of a step's keys and its run, and says why not
+	} else {
+		err = ic.a.whileRuns(ic.r, write)
+	}
 	if err != nil && !errors.Is(err, queue.ErrTreeRevoked) && ic.a.cfg.Logf != nil {
 		ic.a.cfg.Logf("store.error what=%s", e.Kind)
 	}
@@ -932,7 +966,7 @@ func (a *API) runIntegration(r *http.Request, st servedTool, args map[string]any
 	if text == "" {
 		text = "(the tool answered with no text)"
 	}
-	return toolResult{Content: []textContent{{"text", text}}, IsError: ans.IsError}
+	return toolResult{Content: []textContent{{"text", text}}, IsError: ans.IsError, said: true}
 }
 
 // integrationHTTP passes one request of a turn through an integration's
@@ -974,7 +1008,7 @@ func (a *API) integrationHTTP(w http.ResponseWriter, r *http.Request, id string)
 	body, refused := integration.Body(r)
 	ic := a.newIntegrationCall(r, c, rec, name, p.Kind)
 	if err := ic.requested(); err != nil {
-		if writeRevoked(w, err) {
+		if a.writeKeyEnded(w, r, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "the call could not be recorded, so it did not leave")

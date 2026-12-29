@@ -34,7 +34,7 @@ func openQS(t *testing.T) (*queue.Queue, *store.Store) {
 // (a lost runner, a cancel) and the crash window the reconciler must close.
 func endTurn(t *testing.T, q *queue.Queue, r queue.Runner, status, reason string) (turn, session string) {
 	t.Helper()
-	if _, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Folder: "/x", Prompt: "hi"}, queue.Links{}); err != nil {
+	if _, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi"}, queue.Links{}); err != nil {
 		t.Fatal(err)
 	}
 	jb, a, ok, _, err := q.Take(r.ID, testLease, queue.LaneInteractive)
@@ -148,7 +148,7 @@ func TestTurnEndedDoesNotCreateSession(t *testing.T) {
 func TestQueuedTurnStoppedEnds(t *testing.T) {
 	q, st := openQS(t)
 	made := func() queue.Job {
-		j, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Folder: "/x", Prompt: "hi"}, queue.Links{})
+		j, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi"}, queue.Links{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +200,7 @@ func TestQueuedTurnStoppedEnds(t *testing.T) {
 func TestTurnStoppedBeforeItStartedNamesItsWorkspace(t *testing.T) {
 	q, st := openQS(t)
 	const ws = ids.WorkspaceID("ws_a000000000000001")
-	j, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Folder: "/x", Prompt: "hi", Workspace: ws, Isolate: true, Asked: true}, queue.Links{})
+	j, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi", Workspace: ws, Isolate: true, Asked: true}, queue.Links{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,13 +269,13 @@ func TestFailedTurnStillDelivers(t *testing.T) {
 func TestTurnEndedCarriesEndNumber(t *testing.T) {
 	q, st := openQS(t)
 	r := newRunner(t, q)
-	first, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Folder: "/x", Prompt: "hi"}, queue.Links{})
+	first, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi"}, queue.Links{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	turn, session := first.Turn, first.Session
 	// A second request of the session, queued: the first end awaits it.
-	if _, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Folder: "/x", Prompt: "again", Session: ids.SessionID(session)}, queue.Links{}); err != nil {
+	if _, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "again", Session: ids.SessionID(session)}, queue.Links{}); err != nil {
 		t.Fatal(err)
 	}
 	jb, a, ok, _, err := q.Take(r.ID, testLease, queue.LaneInteractive)

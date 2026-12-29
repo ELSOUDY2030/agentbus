@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -211,7 +212,7 @@ func TestAnAgentShowsItsPackagesNeeds(t *testing.T) {
 		_, all := with(t, e, token, "GET", "/api/v0/agents", "")
 		var a SavedAgent
 		var l AgentList
-		if json.Unmarshal([]byte(one), &a) != nil || json.Unmarshal([]byte(all), &l) != nil || len(l.Agents) != 1 || l.Agents[0].Ready != a.Ready || l.Agents[0].Why != a.Why {
+		if json.Unmarshal([]byte(one), &a) != nil || json.Unmarshal([]byte(all), &l) != nil || !slices.ContainsFunc(l.Agents, func(b SavedAgent) bool { return b.ID == a.ID && b.Ready == a.Ready && b.Why == a.Why }) {
 			t.Fatalf("the read and the list differ: %s %s", one, all)
 		}
 		return a

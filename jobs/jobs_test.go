@@ -147,7 +147,7 @@ func enrollOn(t *testing.T, srv *httptest.Server, capacity int, machine string) 
 func TestTokenScopes(t *testing.T) {
 	srv, q := newServerQ(t)
 	a, b := enroll(t, srv, 1), enrollOther(t, srv, 1)
-	j := makeJob(t, q, queue.Spec{Harness: "claude", Folder: "/x", Prompt: "hi"})
+	j := makeJob(t, q, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi"})
 	// A's enroll spent the token; the bad bodies below are refused on
 	// their body, with a token not spent.
 	rearm(t, srv)
@@ -235,7 +235,7 @@ func TestTakeLongPoll(t *testing.T) {
 	made := make(chan error, 1)
 	go func() {
 		testwait.Until(t, "the take to wait for work", func() bool { return q.Listeners() == 1 })
-		_, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Session: "s1", Prompt: "next"}, queue.Links{})
+		_, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: "s1", Prompt: "next"}, queue.Links{})
 		made <- err
 	}()
 	var taken TakenWork

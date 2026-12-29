@@ -93,10 +93,11 @@ func TestXProcTheBoxInTheFolder(t *testing.T) {
 	if state != queue.TurnFailed || ran() || wallLevelOf(t, x, s, turn) != "" || len(wallLines(t, log)) != 1 {
 		t.Fatalf("box none under forbid box: %s %q, ran %v", state, why, ran())
 	}
-	line := key + " forbid box"
+	// By its line, and no key: who reads the record may not read the key.
+	const line = "does not allow it: forbid box."
 	waitFor(t, "the refusal on the record", func() bool {
 		return slices.ContainsFunc(x.onControl(event.TurnEnded), func(e event.Event) bool {
-			return e.Turn == turn && e.State == queue.TurnFailed && strings.Contains(e.Error, line)
+			return e.Turn == turn && e.State == queue.TurnFailed && strings.Contains(e.Error, line) && !strings.Contains(e.Error, key)
 		})
 	})
 	if code, raw := x.do("PATCH", "/api/v0/keys/"+key, map[string]any{"version": 2, "policy": map[string]any{}}); code != 200 {
@@ -107,19 +108,32 @@ func TestXProcTheBoxInTheFolder(t *testing.T) {
 	}
 }
 
-// A command a turn hands to run_command, in the folder as it is, runs as the
-// turn does: with no wall for a turn with none, and in the wall for one in it.
-// It is no way out of the box.
+// A command a turn hands over, by run_command or by ask_agent naming shell, in the
+// folder as it is, runs as the turn does: with no wall for a turn with none, and
+// in the wall for one in it. It is no way out of the box.
 func TestXProcACommandTakesItsTurnsBox(t *testing.T) {
 	t.Parallel()
-	for box, want := range map[string]string{"none": "direct", "": "copy"} {
-		t.Run("box="+box, func(t *testing.T) {
+	const line = "echo made > by-command.txt"
+	for _, c := range []struct {
+		tool, box, want string
+		args            map[string]any
+	}{
+		{"run_command", "none", "direct", map[string]any{"command": line}},
+		{"run_command", "", "copy", map[string]any{"command": line}},
+		{"ask_agent", "none", "direct", map[string]any{"agent": "shell", "prompt": line}},
+		{"ask_agent", "", "copy", map[string]any{"agent": "shell", "prompt": line}},
+	} {
+		box, want := c.box, c.want
+		// No comma: the name is in the folder's path, which claude's edit rules
+		// must be able to hold, or its turn is read-only.
+		t.Run(c.tool+"/box="+box, func(t *testing.T) {
 			t.Parallel()
 			out := filepath.Join(t.TempDir(), "mcp-out")
-			args, _ := json.Marshal(map[string]any{"name": "run_command", "arguments": map[string]any{"command": "echo made > by-command.txt"}})
+			args, _ := json.Marshal(map[string]any{"name": c.tool, "arguments": c.args})
 			x := startServerEnv(t, nil, "claude")
-			x.setAgentEnv("ABTEST_FAKE_MCP_PROMPT=run it", "ABTEST_FAKE_MCP="+string(args), "ABTEST_FAKE_MCP_OUT="+out)
-			folder := realTemp(t)
+			log := filepath.Join(t.TempDir(), "walls.jsonl")
+			x.setAgentEnv("ABTEST_FAKE_MCP_PROMPT=run it", "ABTEST_FAKE_MCP="+string(args), "ABTEST_FAKE_MCP_OUT="+out, "ABTEST_FAKE_WALL_LOG="+log)
+			folder, outside := realTemp(t), realTemp(t)
 			x.addRunner("far", folder)
 			session, _ := sessionIn(t, x, x.folders()[0], "direct")
 			st := startAs(t, x, x.tok, session, boxAgent(t, x, "Lead", box), "run it")
@@ -142,6 +156,28 @@ func TestXProcACommandTakesItsTurnsBox(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Join(folder, "by-command.txt")); err != nil {
 				t.Errorf("the command did not run in the folder: %v", err)
+			}
+			// What each wall lets its turn write: the folder, and nothing beside
+			// it. The turn's is the first, its command's the second.
+			walls := wallLines(t, log)
+			if want == "direct" {
+				if len(walls) != 0 {
+					t.Errorf("%d walls round a turn and a command with none", len(walls))
+				}
+				return
+			}
+			if len(walls) < 2 {
+				t.Fatalf("%d walls, want one round the turn and one round its command", len(walls))
+			}
+			for i, w := range walls[:2] {
+				may := func(p string) bool {
+					return slices.ContainsFunc(w.Settings.Filesystem.AllowWrite, func(d string) bool {
+						return p == d || strings.HasPrefix(p, strings.TrimSuffix(d, "/")+"/")
+					})
+				}
+				if !may(folder) || may(outside) {
+					t.Errorf("wall %d may write its folder: %v, and one beside it: %v", i, may(folder), may(outside))
+				}
 			}
 		})
 	}
@@ -180,10 +216,10 @@ func TestXProcAJobThatSaysNothingIsBoxed(t *testing.T) {
 	}
 }
 
-// A runner of protocol 19, which runs every turn in the folder as it is with no
-// wall: control never hands it one that has the box. It gets the turn with no
-// box, asked for after it.
-func TestXProcAnOlderRunnerNeverGetsABoxedTurn(t *testing.T) {
+// A runner that does not say it can put the box around a turn in the folder as it
+// is: control never hands it one that has the box. It gets the turn with no box,
+// asked for after it.
+func TestXProcARunnerWithNoBoxInPlaceNeverGetsABoxedTurn(t *testing.T) {
 	t.Parallel()
 	x := startServerEnv(t, nil, "claude")
 	const machine, ref = "con_00000000000000aa", "fld_00000000000000aa"
@@ -208,14 +244,14 @@ func TestXProcAnOlderRunnerNeverGetsABoxedTurn(t *testing.T) {
 	caps := &queue.Capabilities{OS: "linux", Machine: machine, Folders: []queue.FolderInfo{{Ref: ref, Name: "code"}},
 		Wall: &queue.WallReport{Engine: "srt", Levels: []string{"copy", "sandbox"}}}
 	var in jobs.LoginStarted
-	if code := call("POST", "/api/v0/runner/login", "", jobs.EnrollRequest{Name: "old", Protocol: 19, Capabilities: &queue.Capabilities{Machine: machine}}, &in); code != 201 {
-		t.Fatalf("the older runner's sign-in: %d", code)
+	if code := call("POST", "/api/v0/runner/login", "", jobs.EnrollRequest{Name: "old", Protocol: jobs.ProtocolVersion, Capabilities: &queue.Capabilities{Machine: machine}}, &in); code != 201 {
+		t.Fatalf("the runner's sign-in: %d", code)
 	}
 	if code, raw := x.post("/api/v0/runners/pending/"+in.Login+"/approve", map[string]string{"code": in.Code}); code/100 != 2 {
 		t.Fatalf("approve: %d %s", code, raw)
 	}
 	var beat jobs.RunnerBeatReply
-	if code := call("POST", "/api/v0/runner/heartbeat", in.Token, jobs.RunnerBeat{Protocol: 19, Generation: 1, Probed: true, Capabilities: caps}, &beat); code != 200 {
+	if code := call("POST", "/api/v0/runner/heartbeat", in.Token, jobs.RunnerBeat{Protocol: jobs.ProtocolVersion, Generation: 1, Probed: true, Capabilities: caps}, &beat); code != 200 {
 		t.Fatalf("its report: %d", code)
 	}
 	start := func(name, box string) string {
@@ -227,16 +263,16 @@ func TestXProcAnOlderRunnerNeverGetsABoxedTurn(t *testing.T) {
 	take := func() jobs.TakenWork {
 		t.Helper()
 		var w jobs.TakenWork
-		if code := call("POST", "/api/v0/runner/take", in.Token, jobs.TakeRequest{Protocol: 19, Lane: queue.LaneInteractive}, &w); code != 200 && code != 204 {
+		if code := call("POST", "/api/v0/runner/take", in.Token, jobs.TakeRequest{Protocol: jobs.ProtocolVersion, Lane: queue.LaneInteractive}, &w); code != 200 && code != 204 {
 			t.Fatalf("take: %d", code)
 		}
 		return w
 	}
 	if w := take(); w.Job == nil || w.Job.Turn != open {
-		t.Fatalf("the older runner took %+v, want the turn with no box", w.Job)
+		t.Fatalf("the runner took %+v, want the turn with no box", w.Job)
 	}
 	if w := take(); w.Job != nil {
-		t.Fatalf("the older runner was handed turn %s, wall %q", w.Job.Turn, w.Job.Spec.Wall)
+		t.Fatalf("it was handed turn %s, wall %q", w.Job.Turn, w.Job.Spec.Wall)
 	}
 	if st := x.turnState(boxed); st != "submitted" {
 		t.Errorf("the boxed turn is %s, want it waiting", st)

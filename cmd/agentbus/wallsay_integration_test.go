@@ -26,7 +26,7 @@ func TestXProcUpSaysTheWallProblem(t *testing.T) {
 	home := t.TempDir()
 	folder := t.TempDir()
 	env := append(ownEnv(t).Environ(),
-		"AGENTBUS_HOME="+home,
+		usedHome(t, home),
 		// The fake agents and the system's own folders: no srt.
 		"PATH="+fakeAgentOnlyDir(t, "claude")+string(os.PathListSeparator)+"/usr/bin:/bin",
 		"ABTEST_FAKE_AGENT=1", "ABTEST_FAKE_MARK=made.txt",

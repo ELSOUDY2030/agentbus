@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"github.com/staysup/agentbus/blobs"
 	"github.com/staysup/agentbus/connector"
 	"github.com/staysup/agentbus/folders"
+	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/isolation"
 	"github.com/staysup/agentbus/jobs"
 	"github.com/staysup/agentbus/queue"
@@ -97,7 +99,7 @@ func newUpdateWorldWith(t *testing.T, first func(folder string)) *updateWorld {
 	if !w.space.Shadow {
 		t.Skip("the copy made no private git on this disk")
 	}
-	w.spec = queue.Spec{Harness: "claude", FolderRef: ref, Machine: w.reg.Machine(), Isolate: true}
+	w.spec = queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: ref, Machine: w.reg.Machine(), Isolate: true}
 	return w
 }
 
@@ -347,7 +349,7 @@ func TestKeptContentIsGivenInWords(t *testing.T) {
 	}
 	note := leftText([]string{"a.txt", "big.txt", "bin.dat", "huge.dat", "link", "lost.txt"}, kept, read, seen)
 	for _, want := range []string{
-		"6 files changed while AgentBus was taking the folder's changes in (a command of yours may still run): a.txt, big.txt, bin.dat, huge.dat, link, lost.txt.",
+		"6 files could not be made as your folder has them: they changed while AgentBus was taking the folder's changes in (a command of yours may still run), something was in the way, or your folder no longer ignores them: a.txt, big.txt, bin.dat, huge.dat, link, lost.txt.",
 		"What a.txt held when it was replaced is saved outside your files, so it never reaches the person's folder. It held:\n----- a.txt, as it was -----\nwritten at the last moment\n----- end of a.txt -----\n",
 		"What big.txt held when it was replaced is saved outside your files, so it never reaches the person's folder. Its first part:\n----- big.txt, as it was -----\n0123456789abcde\n",
 		"\n----- cut here: " + strconv.Itoa(len(long)-keptInNote) + " bytes more -----\n----- end of big.txt -----\nCall update_files again and its answer gives all of it.",
@@ -678,4 +680,165 @@ func TestUpdateNamesOnlyTheFilesMarkersCannotShow(t *testing.T) {
 		t.Fatalf("a.txt = %q, want the copy's own", got)
 	}
 	noGit(t, told, w.workdir)
+}
+
+// A command a turn handed over tells nothing of the copy at its end, one sent by
+// the runner that starts next too. A turn that runs beside it, and ends after
+// it, holds what it wrote. A person's own line tells of the copy as any turn.
+func TestOnlyTurnsTellOfTheCopy(t *testing.T) {
+	w := newUpdateWorld(t)
+	w.spec.Harness = harness.Shell
+	end := func(at *attempt, control *finishes, restarted bool) (jobs.FinishCall, queue.Result) {
+		t.Helper()
+		f := queue.Finish{Status: queue.Finished, Result: []byte(`{"state":"completed","output":"made"}`)}
+		at.agentEnded()
+		if restarted {
+			at.localChanges()
+			at.r.keep(at, f)
+			var wg sync.WaitGroup
+			w.runner(t, control, w.store).sendKept(context.Background(), &wg)
+			wg.Wait()
+		} else {
+			at.finish(context.Background(), f)
+		}
+		return control.only(t)
+	}
+	for i, restarted := range []bool{false, true} {
+		control := &finishes{}
+		r := w.runner(t, control, w.store)
+		beside := w.attempt(r)
+		beside.job.ID, beside.job.Turn, beside.job.Spec.Harness = "job_beside", fmt.Sprintf("t_beside%d", i), "claude"
+		at := w.attempt(r)
+		at.job.Turn, at.job.Links.Chain = fmt.Sprintf("t_command%d", i), &queue.Chain{Root: "t_0", By: "t_0", BySession: "s0"}
+		name := fmt.Sprintf("by-command%d.txt", i)
+		write(t, filepath.Join(w.space.Dir, name), "x\n")
+		call, res := end(at, control, restarted)
+		if res.Changes != nil || res.Changeset != "" || res.Checkpoint != "" || res.Updates != nil || res.Output != "made" || call.Status != queue.Finished {
+			t.Errorf("sent by the next runner %v: the command's end tells of the copy: %s %s", restarted, call.Status, call.Result)
+		}
+		b, _ := isolation.Get(w.space.Backend)
+		list, err := b.Checkpoints(w.space)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range list {
+			if c.Name == at.job.Turn {
+				t.Errorf("the command took the checkpoint %s", c.Name)
+			}
+		}
+		after := &finishes{}
+		beside.r = w.runner(t, after, w.store)
+		if _, res = end(beside, after, false); res.Changeset == "" || res.Changes == nil || !slices.ContainsFunc(res.Changes.Files, func(c workspace.Change) bool { return c.Path == name }) {
+			t.Errorf("the turn beside it lacks what the command wrote: %+v", res)
+		}
+	}
+	control := &finishes{}
+	line := w.attempt(w.runner(t, control, w.store))
+	line.job.Turn = "t_line"
+	write(t, filepath.Join(w.space.Dir, "by-line.txt"), "x\n")
+	if _, res := end(line, control, false); res.Changeset == "" || res.Changes == nil {
+		t.Errorf("a person's line does not tell of the copy: %+v", res)
+	}
+}
+
+// noStore is a store that takes nothing.
+type noStore struct{ blobs.Sink }
+
+func (noStore) Missing(context.Context, []string) ([]string, error) {
+	return nil, errors.New("not reached")
+}
+
+// An update job that stops part way, or whose merge control's store did not take,
+// ends failed, and says the next one goes on. The next job tells control all the
+// copy took in since the checkpoint control knows: the first merge's conflicts
+// and the paths it left, though its own merge is clean, or meets a conflict and
+// takes nothing in. An apply planned on that writes only the session's work, and
+// refuses the files left for a look.
+func TestUpdateJobTellsWhatItFinished(t *testing.T) {
+	for name, c := range map[string]struct {
+		store     bool   // the first job's store refuses, in place of a stop
+		folder    string // b.txt in the folder before the second job
+		merge     bool   // the second job
+		conflicts []string
+	}{
+		"stopped, then clean":        {folder: "b\n"},
+		"stopped, then a conflict":   {folder: "FOLDER\n", conflicts: []string{"b.txt"}},
+		"not stored, then clean":     {store: true, folder: "b\n", merge: true},
+		"not stored, then conflicts": {store: true, folder: "FOLDER\n", conflicts: []string{"b.txt"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newUpdateWorldWith(t, func(folder string) { write(t, filepath.Join(folder, "b.txt"), "b\n") })
+			conn := connector.Jobs{Connector: &connector.Connector{Folders: w.reg, Store: w.store, State: t.TempDir()}}
+			job := func(sink blobs.Sink, merge bool) (queue.Finish, queue.Result) {
+				t.Helper()
+				r := w.runner(t, http.NotFoundHandler(), sink)
+				r.cfg.FolderSide = conn
+				at := w.attempt(r)
+				at.job.Kind, at.job.Spec.Merge, at.job.Spec.Workspace = queue.KindUpdate, merge, "ws_1"
+				at.job.Workspace = &queue.Workspace{Kind: queue.WorkspaceCopy, Space: "ws_1"}
+				f := r.updateWork(context.Background(), at)
+				res, err := queue.ReadResult(f.Result)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return f, res
+			}
+			write(t, filepath.Join(w.space.Dir, "a.txt"), "OURS\nline2\nline3\n")
+			write(t, filepath.Join(w.space.Dir, "b.txt"), "SESSION\n")
+			write(t, filepath.Join(w.folder, "a.txt"), "FOLDER\nline2\nline3\n")
+			write(t, filepath.Join(w.folder, "z.txt"), "z\n")
+			sink := blobs.Sink(w.store)
+			if c.store {
+				sink = noStore{}
+			} else {
+				defer isolation.StopWritesForTest(func(p string) error {
+					if p == "z.txt" {
+						// A file put there before the write goes on: it is left.
+						write(t, filepath.Join(w.space.Dir, "z.txt"), "mine\x00\n")
+						return errors.New("stopped")
+					}
+					return nil
+				})()
+			}
+			if f, res := job(sink, true); f.Status != queue.Failed || !strings.Contains(res.Refused, finishedLater) {
+				t.Fatalf("the first job: %s %s", f.Status, f.Result)
+			}
+			isolation.StopWritesForTest(nil)
+			write(t, filepath.Join(w.folder, "b.txt"), c.folder)
+			f, res := job(w.store, c.merge)
+			u := res.Update
+			look, left := []string{"a.txt"}, 0
+			if !c.store {
+				look, left = []string{"a.txt", "z.txt"}, 1
+			}
+			if f.Status != queue.Finished || !u.Clean() || !slices.Equal(u.Unresolved, look) || len(u.Left) != left || !slices.Equal(u.Conflicts, c.conflicts) {
+				t.Fatalf("the second job: %s %s, want %v for a look, %d left, conflicts %v", f.Status, f.Result, look, left, c.conflicts)
+			}
+			e := jobs.UpdatedOf(queue.Job{Kind: queue.KindUpdate}, res)
+			if e.Result != "merged" || !slices.Equal(e.Unresolved, look) || len(e.Left) != left || !slices.Equal(e.Conflicts, c.conflicts) {
+				t.Errorf("control records %+v", e)
+			}
+			places := []workspace.Place{{Ref: w.spec.FolderRef}}
+			p, err := conn.PreviewJob(context.Background(), places, u.From, u.To, true, u.Left...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var writes, refused []string
+			for _, f := range p.Files {
+				writes = append(writes, f.Path)
+			}
+			for _, f := range p.Conflicts {
+				refused = append(refused, f.Path)
+			}
+			// The file left is in the second merge, as the copy holds it. Without
+			// one the apply goes up to the first, which has it as the folder does.
+			want, wantRefused := append([]string{"a.txt", "b.txt"}, look[1:]...), look
+			if c.conflicts != nil {
+				want, wantRefused = []string{"a.txt", "b.txt"}, []string{"a.txt", "b.txt"}
+			}
+			if !slices.Equal(writes, want) || !slices.Equal(refused, wantRefused) {
+				t.Errorf("an apply would write %v and refuse %v, want %v and %v", writes, refused, want, wantRefused)
+			}
+		})
+	}
 }

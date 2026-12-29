@@ -332,6 +332,31 @@ const (
 	OnRegistered Kind = "on.registered"
 	OnRemoved    Kind = "on.removed"
 
+	// OnSkipped: control's record that a timer started no turn at a due time,
+	// and why (queue/timer.go). On holds it, Error why it was refused.
+	OnSkipped Kind = "on.skipped"
+
+	// AutomationAdded and AutomationRemoved: an automation, a file of steps,
+	// was added to control or removed. The added one holds the file, the one
+	// place it is kept: a run goes on with the file it started with.
+	//
+	// AutomationRunStarted, AutomationStepStarted, AutomationStepEnded and
+	// AutomationRunEnded: a run of one, and each of its steps. The state of a
+	// run is these events and nothing else (api/automationrun.go). Each has an
+	// id fixed by the run and the step, so each is stored once, whoever writes
+	// it again after a restart. step.started is written before the step's call
+	// is made. None carries a session: they are of a run, which can be no
+	// session's. Automation holds what each says.
+	AutomationAdded       Kind = "automation.added"
+	AutomationRemoved     Kind = "automation.removed"
+	AutomationRunStarted  Kind = "automation.run.started"
+	AutomationStepStarted Kind = "automation.step.started"
+	AutomationStepEnded   Kind = "automation.step.ended"
+	AutomationRunEnded    Kind = "automation.run.ended"
+	// AutomationRunDelivered: the end of a run whose result a session hears has been dealt
+	// with: its result is on its way there, or never will be.
+	AutomationRunDelivered Kind = "automation.run.delivered"
+
 	// CommandEnded: control's record that a command an agent handed to
 	// AgentBus (POST /api/v0/commands, the run_command tool) ended, whatever
 	// its outcome, once per command. Command holds its id, line, exit code,
@@ -378,7 +403,7 @@ type KindInfo struct {
 var Kinds = []KindInfo{
 	{WorkspaceClosed, "A Copy workspace's copy was removed, by POST /api/v0/workspaces/{id}/close or by AgentBus putting it away. The record and turns stay. The next turn rebuilds from the folder. Resets all apply and update baselines of the removed copy. Stored once per close. put_away is present when AgentBus put the copy away by itself: the on and the event that queued it, when it was queued and when it came due. removed is present when an archive removed the copy: its why and its event.", []string{"workspace"}},
 	{WorkspaceFailed, "A discard, update or close of a Copy workspace ended without doing its work (POST /api/v0/workspaces/{id}/discard, /update or /close): workspace names it, and failed holds the action (discard, update or close), why it failed (error), and who asked. The action may be sent again. It has the id the action's success event would have had, the event the route's 202 named, so one request has one outcome. A refused apply is not one: workspace.applied records it, with result refused and the files. Stored once per action. Show it as an error.", []string{"workspace", "failed"}},
-	{WorkspaceKept, "AgentBus came to put a Copy workspace's copy away and kept it: workspace names it, and put_away holds the on and the event that queued the put-away, when it was queued, when it came due, and why it kept the copy (putting copies away was turned off, a put-away for a later event decides instead, other work waiting or running, the workspace used since, work not applied or discarded, no copy, or the record could not be read). Nothing was removed. Stored once per put-away.", []string{"workspace", "put_away"}},
+	{WorkspaceKept, "AgentBus came to put a Copy workspace's copy away and kept it: workspace names it, and put_away holds the on and the event that queued the put-away, when it was queued, when it came due, and why it kept the copy (putting copies away was turned off, a put-away for a later event decides instead, other work waiting or running, the workspace used since, work not applied or discarded, work no turn recorded, no copy, or the record could not be read). Nothing was removed. Stored once per put-away.", []string{"workspace", "put_away"}},
 	{TurnStarted, "A person's message started a turn. Stored once per turn id; text holds their words; agent and folder name the run's agent and folder, empty when no run started the session (a record from before 0.6.10 only). A turn started by POST /api/v0/turns has its turn.started stored by the API, with the prompt as sent, before its agent starts. Since 0.6.10 only a run starts a turn: a model call never writes a turn.started.", nil},
 	{ModelRequested, "The harness sent a request to the model: model and tools_offered, and replay_changed when AgentBus left something out of it. A request that offers no tools is a side call, and so is one of a run turn that offers tools under another system prompt (or conversation key) than the turn's line, set by its first request that offers tools and carries the person's message: side is set on every event of its exchange.", nil},
 	{ModelResponded, "The model replied: status, text, stop_reason, usage, latency_ms, cost_usd, or error, with the vendor's error_type and request_id when its error body has them.", nil},
@@ -428,13 +453,13 @@ var Kinds = []KindInfo{
 	{SecretRemoved, "A secret was removed from control's secret store (DELETE /api/v0/secrets/{kind}/{name}): secret is its name, secret_source the store that kept it, and by who removed it. A remove of a name with nothing kept stores none. Stored before the remove answers; a remove whose event cannot be stored is undone. No session.", []string{"secret", "secret_source"}},
 	{IntegrationAdded, "An integration was added to control (POST /api/v0/integrations), with or without its secret set yet: integration is its name, package the package it was made from (its name and version), and by who added it. Its tools are listed to a caller whose key lets it use them. No session.", []string{"integration"}},
 	{IntegrationRemoved, "An integration was removed from control (DELETE /api/v0/integrations/{id}): integration is its name, and by who removed it. Its tools are served no more. No session.", []string{"integration"}},
-	{IntegrationRequested, "A call through an integration was allowed by its caller's key and is about to leave for the integration's service, with the integration's secret added by control: integration, tool_name (the tool or HTTP path's name, such as github_create_pull_request or github_git_push), tool_id (the same on its integration.completed), integration_kind (what the call does, from the integration's package: tool:read, tool:write, tool:send or tool:delete), secret (the secret's name, such as integration/github; absent when the service takes none) and secret_version (the version it goes with), and repository where there is one: git's, or the one a tool call's arguments name, where the integration's package says which they are. The read of the service's tools, as an integration that takes no secret is added, or its secret is set, is one too, with tool_name tools/list. Stored before the call leaves. Names only: never a header, another input or a value of the secret.", []string{"integration", "tool_name", "tool_id", "integration_kind"}},
-	{IntegrationCompleted, "A call through an integration ended: the same integration, tool_name, tool_id, integration_kind, secret, secret_version and repository as its integration.requested, status (the service's HTTP status; absent when no answer came), latency_ms, integration_bytes (the size of the answer the turn got), for git integration_sent_bytes (what went up), and error when it failed, was refused or ended before its answer was whole, such as its secret set again meanwhile. A call of an integration that is not ready is refused before it starts, and has neither. A refusal at the edge has a completed with no status. On a github_git_push a status of 200 does not say the service took the push: git's own answer to the turn says that, and AgentBus does not read it. Names only: never a header, another input, an answer or a value of the secret. Show a failure as a warning.", []string{"integration", "tool_name", "tool_id", "integration_kind"}},
+	{IntegrationRequested, "A call through an integration was allowed by its caller's key and is about to leave for the integration's service, with the integration's secret added by control: integration, tool_name (the tool or HTTP path's name, such as github_create_pull_request or github_git_push), tool_id (the same on its integration.completed), integration_kind (what the call does, from the integration's package: tool:read, tool:write, tool:send or tool:delete), secret (the secret's name, such as integration/github; absent when the service takes none) and secret_version (the version it goes with), and repository where there is one: git's, or the one a tool call's arguments name, where the integration's package says which they are. origin (kind automation) names the step of a run that made it. The read of the service's tools, as an integration that takes no secret is added, or its secret is set, is one too, with tool_name tools/list. Stored before the call leaves. Names only: never a header, another input or a value of the secret.", []string{"integration", "tool_name", "tool_id", "integration_kind"}},
+	{IntegrationCompleted, "A call through an integration ended: the same integration, tool_name, tool_id, integration_kind, secret, secret_version and repository as its integration.requested, status (the service's HTTP status; absent when no answer came), latency_ms, integration_bytes (the size of the answer the turn got), for git integration_sent_bytes (what went up), and error when it failed, was refused or ended before its answer was whole, such as its secret set again meanwhile. A call of an integration that is not ready is refused before it starts, and has neither. A refusal at the edge has a completed with no status, such as of a call whose turn was stopped: error says whether anything had been sent. On a github_git_push a status of 200 does not say the service took the push: git's own answer to the turn says that, and AgentBus does not read it. Names only: never a header, another input, an answer or a value of the secret. Show a failure as a warning.", []string{"integration", "tool_name", "tool_id", "integration_kind"}},
 	{IntegrationToolUnoffered, "An integration's service lists a tool that the integration's package does not name, seen as its tools were read: integration, tool_name (the tool's name at the service, not one a turn calls) and tool_hints (what the service says the tool does, by MCP's hints). It is not offered, and nothing changes for the tools that are. The hints are the service's claim: nothing is decided by them. Stored once for each tool and its hints, at most 200 for a read. A name of a shape MCP does not use, or that looks like a credential, is left out. No session.", []string{"integration", "tool_name", "tool_hints"}},
 	{ActionRefused, "A policy refused an action of a key or a turn, a read too: policy_action is the action asked (an operation's name, such as startTurn or createKey), policy_resource the object it was asked on (Type::name, such as Session::s1; Type::* for every item of a type, as a list is asked; Type:: for one being made; absent for an action on no typed object, such as a setting), rule the line that refused with the key that holds it (such as key_ab12 forbid permissions, or key_ab12: no allow matches), policy_side whose act it was (asker: a key acting for itself, or a turn asking for a turn; agent: a turn's own action), policy_chain the keys it was decided by, the acting key first, of a call through an integration (policy_action use) tool_name the call and integration_kind the kind it was decided at, and by who asked: the person through a key, named, or an agent's turn. The same refusal of the same caller again within a minute is not recorded, and repeats, on the next one that is, says how many were left out since the one before. The request was answered with 403 saying the same, but for a list of models asked to refresh, which answers 200 with the one it kept. An item a list leaves out is not recorded. Never a secret or a token. No session.", []string{"policy_action", "rule", "policy_side"}},
 	{KeyUpdated, "A key's policy was changed (PATCH /api/v0/keys/{id}): key_id and key_name name it, agent_id the agent when it is an agent's own, key_policy holds its own lines as they are now, key_version the version the change made, and by who changed it. It applies to the key's next request, and to a turn of its agent at the next start. Stored once per change. No session.", []string{"key_id", "key_name", "key_version"}},
 	{KeyRevoked, "A key was revoked (DELETE /api/v0/keys/{id}, a sign-in past the cockpit's ten, or DELETE /api/v0/agents/{id}, which ends the agent's own key: agent_id names the agent): key_id and key_name name it, and by who revoked it. It and every key made below it are refused from their next use. Turns that run finish. Stored once per key. No session.", []string{"key_id", "key_name"}},
-	{TurnChanged, "What the turn changed in its session's copy, from its start to its end. Stored by control once it accepts the turn's end, at most once per turn: changes holds the changed files (path, change, size, sha256 at the end, sha256_before at the start) and, for small text files, each one's unified diff (at most 1 MiB for the whole turn; diffs_cut says some were left out) and content. A binary file has its path, size and hashes only. The file list can be cut: truncated says it is not complete, because files were left out (past 1,000, or when the whole was too large to send; count still counts them) or because the copy held more files than a checkpoint keeps (then count misses some too). GET /api/v0/turns/{id}/changes lists it, and /diff summarises it. Absent for a turn that ran in no folder; for a turn in a direct workspace (sandbox false), whose changes went straight into the person's folder and AgentBus keeps no record of them; and for turns from before 0.5, whose changes are in their job. A direct turn from before 0.6.5 may still have one. From 0.6.6 changeset and checkpoint name what an apply up to the turn writes; changes is absent when the turn's end sent no file list.", []string{"session", "turn"}},
+	{TurnChanged, "What the turn changed in its session's copy, from its start to its end. A command an agent's turn handed over (run_command) has none: what it wrote is in the next turn's. Stored by control once it accepts the turn's end, at most once per turn: changes holds the changed files (path, change, size, sha256 at the end, sha256_before at the start) and, for small text files, each one's unified diff (at most 1 MiB for the whole turn; diffs_cut says some were left out) and content. A binary file has its path, size and hashes only. The file list can be cut: truncated says it is not complete, because files were left out (past 1,000, or when the whole was too large to send; count still counts them) or because the copy held more files than a checkpoint keeps (then count misses some too). GET /api/v0/turns/{id}/changes lists it, and /diff summarises it. Absent for a turn that ran in no folder; for a turn in a direct workspace (sandbox false), whose changes went straight into the person's folder and AgentBus keeps no record of them; and for turns from before 0.5, whose changes are in their job. A direct turn from before 0.6.5 may still have one. From 0.6.6 changeset and checkpoint name what an apply up to the turn writes; changes is absent when the turn's end sent no file list.", []string{"session", "turn"}},
 	{TurnApplied, "An apply of the session's turns to the person's folder ended (POST /api/v0/turns/{id}/apply): turn is the turn asked for, and applied holds every turn whose changes it carried, who asked (by: the person or an agent, never a token), the result (applied, refused or failed), the files written or removed, and on a refusal the files that refused it, each with why. Stored once per apply. Pre-workspace records only; the workspace reader reads it as an apply of the turn's workspace. Show a refusal as a warning.", []string{"session", "turn", "applied"}},
 	{RecordLeftOut, "An event of the turn is not in the record because of its size: text says so in fixed words, \"An event of this turn is not in the record: it is N bytes, and an event may be at most 16 MiB.\", and left_out names the event (its id), its kind and its bytes, never any of its content. It takes the left-out event's place in the turn's order. Its id is the left-out event's id with .left_out added, so it is stored once. Every event of up to 16 MiB reaches the record whole, in parts when it is too big for one batch. Show it as a warning.", []string{"left_out"}},
 	{WallRefused, "A turn's wall refused a write of one of its processes, read from srt's log of the kernel's denies once the turn's command ended, before its run.ended: refused holds the path, the operation (file-write-create, file-write-data, file-write-unlink and the like) and the process's name, and text says why in fixed words (a write under the shared /tmp or the system's temp folder names $TMPDIR, the turn's own temp folder). When the wall could not read the log whole, the last event says so (refused.incomplete), and a turn with none read gets one event with only that. Each distinct refusal once, and paths that differ only in a random part of a name once, with a count. A write an agent CLI's harness lists as refused on purpose is marked expected, one event per listed path with a count, and is not counted; of the rest at most 20 per turn, and the last event's more says how many refused writes were past them. Recorded on macOS only: Linux records none yet. Show it as a warning.", []string{"refused"}},
@@ -446,16 +471,24 @@ var Kinds = []KindInfo{
 	{WorkspaceSnapshot, "The applied state of a workspace whose record was written before 0.6.6, when its outcome events did not yet carry all of it: workspace names it, and snapshot holds its appliable turns with their changesets and checkpoints, how far a successful apply went and what it wrote, the update in force and whether a merge left conflict markers. Written once, when control started, by releases 0.6.6 to 0.7.0, from what control held then; nothing writes it now. It stands for every turn.changed, apply, discard and update of the workspace before it; later ones add to it.", []string{"workspace", "snapshot"}},
 	{TurnAsked, "A turn has appeared in GET /api/v0/turns: a person's turn, a shell line, an agent's ask, a result delivered back, or the continue of a turn whose vendor could not be reached. Control writes it once per turn, before the turn's turn.started and turn.ended, so a client that follows the stream need not poll GET /api/v0/turns. It carries no session, as turn.ended does not: the session may not be in the record yet, and an event with a session would make one appear in the lists, or change one before anything ran in it. job_session names the session control gave the turn's job, and job_workspace its workspace, when it named one. message is its message's id, and origin why AgentBus started it (absent for a person's own). A message offered to its session's running turn as a note is no turn yet and has none: one that turn takes in, or that is withdrawn, never gets one, and one it does not take in gets its own when a runner takes it as a turn. A request sent again with its idempotency key writes none. Never the prompt.", []string{"turn"}},
 	{TurnTaken, "A runner started on a turn: GET /api/v0/turns reads it working from here on. The runner makes the turn's copy, or waits for it, next, so turn.started can come much later, and never when the turn is stopped or fails before its agent starts: turn.ended says so then. runner names the machine, job_session the turn's session. It carries no session, for turn.asked's reason. Control writes it once per turn, after its turn.asked and before its turn.started and turn.ended. A turn a runner picked up and gave back before it started on it (its runner stopped answering) reads submitted all along, so it has no turn.taken until a runner does start on it; a turn once taken is never given back, and ends if its runner is lost. A message a running turn takes in as a note has none.", []string{"turn"}},
-	{OnRegistered, "An on that delivers results was registered: by POST /api/v0/ons, or by a turn that opened a session or asked in one, as ask_agent, review_turn and run_command do. on holds it: its id, the event it waits for, the session it watches (watches) or the one turn or command (subject), and when it reports. by says who made it. It carries no session, as turn.ended does not: the session may not be in the record yet, and an event with a session would make one appear in the lists, or change one before anything ran in it. job_session names the session it delivers to. Stored once per on; a request that found an on already there writes none. Control's own ons, which GET /api/v0/ons does not list, have none.", []string{"on"}},
-	{OnRemoved, "An on that delivers results ended and fires no more: on holds it, as on.registered does, with reason: withdrawn (DELETE /api/v0/ons/{id}, or the upgrade to 0.7.3, which turned off an on whose key had been revoked) or fired (an on over one turn or command, once it fired, whether or not the result could be delivered; no route makes such an on now, and one made by an earlier release may still fire). An on over a session goes on when it fires, so only a withdrawal ends it. Revoking the key that made it does not end it: its deliveries are refused (delivery.refused). It carries no session, for on.registered's reason; job_session names the session it delivered to. Stored once per on.", []string{"on"}},
+	{OnRegistered, "An on that delivers results, or a timer, was registered: by POST /api/v0/ons, or by a turn that opened a session or asked in one, as ask_agent, review_turn and run_command do. on holds it: its id, the event it waits for, the session it watches (watches) or the one turn or command (subject), and when it reports; for a timer (event timer) its schedule (every, or cron and timezone) and its first due time; for one that starts an automation, that one's name, and which turns it watches. One is also registered as an automation with a schedule or an event is added. by says who made it. It carries no session, as turn.ended does not: the session may not be in the record yet, and an event with a session would make one appear in the lists, or change one before anything ran in it. job_session names the session it delivers to, or a timer's turns go to (absent when each opens a new one). Stored once per on; a request that found an on already there writes none. Control's own ons, which GET /api/v0/ons does not list, have none.", []string{"on"}},
+	{OnRemoved, "An on that delivers results, or a timer, ended and fires no more: on holds it, as on.registered does, with reason: withdrawn (DELETE /api/v0/ons/{id}, or the upgrade to 0.7.3, which turned off an on whose key had been revoked) or fired (an on over one turn or command, once it fired, whether or not the result could be delivered; no route makes such an on now, and one made by an earlier release may still fire), or key_ended (a timer, or an on that starts an automation, whose key, or a key above it, was revoked). An on over a session goes on when it fires, so only a withdrawal ends it, and so does a timer. Revoking the key that made an on over a session does not end it: its deliveries are refused (delivery.refused). It carries no session, for on.registered's reason; job_session names the session it delivered to. Stored once per on.", []string{"on"}},
 	{TurnEnded, "A turn job ended, whatever its outcome: control writes it once per turn job for every ended turn (completed, failed, canceled, or its runner lost), so a reactor (a delivery) learns a turn ended from the record, not from the scheduler's job table. It is keyed on the turn and carries no session -- a reactor trigger, not part of a session's event stream. job_session names the session control gave the turn's job when it made it, which may not be in the record (a turn refused before its session existed). job_workspace names the workspace control gave the turn's job, when it named one, even if the turn never started. state is how it ended, as the turn's state: completed, failed or canceled (records from before 0.6.14 say finished and stopped); error says why. end_seq orders ends. The changes and the reply are not here: those are turn.changed and the job's result.", []string{"turn", "state"}},
+	{OnSkipped, "A timer started no turn at a due time, or an on that starts an automation no run, and goes on: on holds it, with that due time (due) and reason: missed (control was away, or could not start it, for a minute or more after it), overlap (the turn it started before had not ended) refused (the turn or the run could not be asked for; error says why, such as its agent was removed or the timer's key may not start it) or circle (the automation is on the way to the turn that ended, so it does not start for it). Of an on over an event, turn is the turn whose end started nothing. The same reason and error again, with no turn started between, is not recorded again but for missed: GET /api/v0/ons counts them on the timer (skipped). When control was away past several due times, one is recorded, the first. It carries no session, for on.registered's reason; job_session names the session the timer's turns go to, absent when each opens a new one. Show it as a warning.", []string{"on"}},
+	{AutomationAdded, "An automation was added (POST /api/v0/automations): automation holds its id, name, version, digest and package_file, the file as control reads it, with, the inputs given as it was added, and key_id, the key that added it, which it belongs to; by who added it. No session.", []string{"automation"}},
+	{AutomationRemoved, "An automation was removed (DELETE /api/v0/automations/{id}): automation holds its id and name; by who removed it. Its runs that had not ended end stopped, and its ons end. error, when control stopped as it was being added and nothing of it was made. The record keeps its file. No session.", []string{"automation"}},
+	{AutomationRunStarted, "A run of an automation started: automation holds the automation's id, name, version and digest, the run, its trigger (call, step, schedule or event) and what that was, its inputs with their defaults, key_id (the key its steps are asked with) and, when a turn started it, or added the automation that started by itself, that turn and its session, and via, the automations on the way to it. No session of its own.", []string{"automation"}},
+	{AutomationStepStarted, "A step of a run started, written before its call is made: automation holds the run, the step, the tool, and with, the tool's inputs as filled. No session.", []string{"automation"}},
+	{AutomationStepEnded, "A step of a run ended: automation holds the run and the step; state is completed or failed, and error why it failed (unknown: control stopped while its call was made, and the call cannot be made twice). Of a step that started a turn: automation.turn and automation.session name it, and answer is its last reply. Of any other: answer is the call's answer, and step_fields those of its fields another step reads. Of a step that started a run: started_run names it, answer is its result, and step_fields its outputs. Of an integration's tool that answered with an error, answer is that tool's words. An answer over 32 KiB is cut, and says where to read the whole, if that is kept. No session.", []string{"automation", "state"}},
+	{AutomationRunEnded, "A run ended, once: state is completed, failed or canceled (stopped); automation holds the run and, completed, outputs, or, failed, the first step that failed; error says why, and by who stopped it. Its result is delivered once, to the session whose turn started it by a call, or added the automation a schedule or an event started. No session.", []string{"automation", "state"}},
+	{AutomationRunDelivered, "The result of a run was handed over, once: a turn that carries it was asked for in the session whose turn started it, or added the automation, or, with error, it never will be (delivery.refused says so in that session). automation holds the run. No session.", []string{"automation"}},
 	{DeliveryRefused, "An on did not deliver a result to session, and never will: error says why, such as the session's agent was removed. Before 0.7.4 it could be the cost cap, which is gone. origin (kind result) names the work whose result it was: its session and turn. Control writes it once per on and result. Show it as a warning.", []string{"session", "error"}},
 	{CommandEnded, "A command an agent handed to AgentBus through POST /api/v0/commands ended (the route is removed; run_command now runs a turn of the agent shell, whose end is a turn.completed), whatever its outcome: finished, failed (a non-zero exit, its time limit, or its runner lost) or stopped. Control writes it once per command, after the command's job has ended. turn is the command's id (c_...), the key its delivery on watches, and origin the turn that asked for it. command holds the line, exit_code, output (the end of stdout and stderr together, at most 16 KiB), output_bytes (all it wrote), timed_out and duration_ms; state is how it ended and error says why. No session: the asking session gets the result as a later turn.", []string{"turn", "state", "command"}},
 	{ChangesPreviewed, "What applying a workspace's changes to the person's folder would do now, the dry run of POST /api/v0/workspaces/{id}/apply computed on the folder's machine, nothing written: previewed holds the files it would write or remove (with diffs), the conflicts it would refuse, the turn it would apply up to and the turns it would carry. workspace names the workspace it is of (its session field is empty, so it never enters the session namespace). Stored so GET /api/v0/workspaces/{id}/changes serves and pages it from the record, as of this event's time; a new one is stored when a preview runs again (the workspace changed, or a fresh one was asked for). The file list can be cut (truncated) when too many to send; count still counts them all.", []string{"workspace", "previewed"}},
 	{PlanUsage, "How much of a subscription's plan is used in one of its windows, as the vendor said in a model reply: plan holds the subscription (the harness, such as claude), the window, its length in minutes, the percent used, when it resets and the vendor's status word, and whose plan it is: before 0.6.11, on a call that carried a token control kept, the connect it came from (connection); on a call on the tool's own login, the account key its runner's probe made (account, a one-way hash; absent when the tool names no account) and the runner (runner, set by control). A reading the runner's probe took from the tool's own status command (agy usage) is recorded by control with no session, turn or exchange, when it changes and again every 10 minutes at most while it stays the same. " +
 		"exchange names the call it was read from. Stored when the reading changes, and again every 10 minutes at most while calls keep it the same. " +
 		"The latest per subscription, connect, account (else runner) and window is kept, so one account on two machines is one reading; GET /api/v0/subscriptions shows those of the tools' own logins, never one with a connection. A reading of control's own relay has no session; one of a call on the tool's own login has the call's session and turn, since it comes with the turn's record from the runner, which control takes only for a turn on its tool's own login. Read only from the reply headers and the reply body the harness's registry entry lists; no other header.", []string{"plan"}},
-	{SessionCreated, "A session was created in a workspace with POST /api/v0/sessions, before any turn of it: session is its id, workspace the workspace its turns run in, and title its name when one was given. A session groups turns and owns only its title and archived view; its folder and mode are its workspace's. Stored once per session, keyed on the event id sc_<session>. A session may be created and left with no turn, which is harmless.", []string{"session", "workspace"}},
+	{SessionCreated, "A session was created in a workspace with POST /api/v0/sessions, before any turn of it: session is its id, workspace the workspace its turns run in, and title its name when one was given. A session groups turns and owns only its title and archived view; its folder and mode are its workspace's. owners names the keys it belongs to. Stored once per session, keyed on the event id sc_<session>. A session may be created and left with no turn, which is harmless.", []string{"session", "workspace"}},
 	{SessionRenamed, "The session was given a name with PATCH /api/v0/sessions/{id}: title is the new name, old_title the one it had before (absent when it had none). The latest names the session in GET /api/v0/sessions; earlier names stay in the record.", []string{"session", "title"}},
 	{SessionStatusChanged, "Retired in 0.6.14, before it was published; only in records of its development builds. It held a session status, which is gone: a session shows its latest turn's state (GET /api/v0/sessions, state). Every read ignores it. Nothing writes it now.", []string{"session"}},
 	{SessionAgent, "The session got its agent: agent_id is the saved agent that answers every turn in it. Each turn runs on that agent as it is when the turn is asked for (its harness, access and model), so editing the agent changes the session's next turn. Stored once per session, keyed on the event id sa_<session>: when the session is made with agent (POST /api/v0/sessions; shell for a command session, as run_command makes it), else by the first turn asked for in the session on an agent (a shell command line binds none). For a session from before 0.6.14, once by the upgrade, from its latest turn on an agent; for a command session from before 0.6.15 (one an agent's turn asked for, whose first turn ran a command), once by the 0.6.15 upgrade, as shell. agent is the agent's harness, from 0.6.15 on. A turn that names another agent is refused. Not activity: it does not move the session in GET /api/v0/sessions.", []string{"session", "agent_id"}},
@@ -591,7 +624,9 @@ type Event struct {
 	Usage        *Usage   `json:"usage,omitempty" doc:"On model.responded: absent when the vendor sent none, never zeros."`
 	LatencyMS    *int64   `json:"latency_ms,omitempty"`
 	Status       int      `json:"status,omitempty" doc:"The HTTP status of the vendor's reply. Absent on a call the agent closed before the vendor replied, as when its turn is stopped."`
-	Error        string   `json:"error,omitempty" doc:"Why it failed or was refused, such as the vendor's own error message. Anything in it shaped like a credential (an API key, a token, a value named as a secret) is replaced by [hidden], as in every field that says why something ended. A credential AgentBus handled (a key or token it sent, got or gave a turn) is replaced by [hidden] in the vendor and tool text of every event too, the conversation included. A file's content and diff in a turn's changes are the person's own and may keep one (SECURITY.md)."`
+	Error        string   `json:"error,omitempty" doc:"Why it failed or was refused, such as the vendor's own error message. On an event of an on or an automation, AgentBus's own reason (error_of) is sent whole to a reader who may read the automation and the key the run or the start acted with, and to that key itself; to any other it is one fixed sentence. Anything in it shaped like a credential (an API key, a token, a value named as a secret) is replaced by [hidden], as in every field that says why something ended. A credential AgentBus handled (a key or token it sent, got or gave a turn) is replaced by [hidden] in the vendor and tool text of every event too, the conversation included. A file's content and diff in a turn's changes are the person's own and may keep one (SECURITY.md)."`
+	// ErrorOf is told where Error is written, never read out of its text.
+	ErrorOf *ErrorOf `json:"error_of,omitempty" doc:"Who wrote error: on an event of an on or an automation, on a run.ended whose error is the agent's own line, and on a model.responded whose call the vendor refused (a status other than 200). Absent from one of these: agentbus. Other events do not say."`
 	// ErrorType and RequestID, on a failed model.responded: what the vendor's
 	// error body says beside its message (adapter.Fault). Never a header.
 	ErrorType string `json:"error_type,omitempty" doc:"On a failed model.responded: the vendor's own word for the kind of error, from its error body, such as invalid_request_error. Absent when the body names none, and before 0.7.4."`
@@ -678,6 +713,10 @@ type Event struct {
 	// AgentKeyID, on a turn's events: the key the turn acts with, its
 	// agent's, bound by control from the turn's job as KeyID is.
 	AgentKeyID string `json:"agent_key_id,omitempty" doc:"On a turn's events: the id of the key the turn acts with, its agent's own (key_ and 16 hex digits). key_id beside it is the first key of the turn's request tree. Absent before 0.7.3."`
+	// Owners, on session.created: the keys the session belongs to (queue.Owners),
+	// written once, as it is made. A turn may send work to a session when its
+	// agent's key is one of them (api, maySendTo).
+	Owners []string `json:"owners,omitempty" names:"key,leave" doc:"On session.created: the ids of the keys the session belongs to: the key that opened it and, when a turn did, every key that turn belongs to, its agent's among them. A turn may send work to a session when its agent's key is one of them. Each is left out for a reader whose own key it is not and who may not read it (getKey). Absent before 0.7.6."`
 	// KeyPolicy and KeyVersion, on key.created and key.updated: the key's own
 	// policy as it was written, and its version. The policy is its JSON as one
 	// text: a line's action and on are a person's words, and RecordJSON does
@@ -713,7 +752,7 @@ type Event struct {
 	Policy string `json:"policy,omitempty" doc:"On a turn's events: the mode the turn ran under, direct or copy (sandbox on some turns before 0.7.4). Each turn has its own: an asked turn's may be narrower than its asker's. Absent before 0.6.16."`
 	// By, on key.created, key.revoked, secret.set, secret.removed, on.registered,
 	// settings.changed and an old approval.decided: who did it.
-	By *By `json:"by,omitempty" doc:"On action.refused: who was refused: the person through a key, named, or an agent's turn. On key.created and key.revoked: who made or revoked it: the person (through a key, named), an agent's turn, or absent when AgentBus did (the first key, a sign-in past ten). On secret.set and secret.removed: who set or removed the secret. On on.registered: who registered it, an agent's turn or the person (through a key, by its id). On settings.changed: who changed the settings, absent for AgentBus's own changes (an import, an upgrade) and before 0.6.16. On session.archived: who archived the session or brought it back, absent for retention (before 0.7.4) and before 0.7.2. On approval.decided: who answered through the approvals API, absent when the gate or the runner ended it, and before 0.6.16."`
+	By *By `json:"by,omitempty" names:",leave" doc:"On action.refused: who was refused: the person through a key, named, or an agent's turn. On key.created and key.revoked: who made or revoked it: the person (through a key, named), an agent's turn, or absent when AgentBus did (the first key, a sign-in past ten). On secret.set and secret.removed: who set or removed the secret. On on.registered: who registered it, an agent's turn or the person (through a key, by its id). On automation.added, automation.removed and automation.run.ended: who added or removed the automation, or stopped the run. On those and on on.registered it is left out, whole, for a reader who may not read the session, turn, agent or key it names: so there, absent means that nobody is recorded or that you may not read who it was. The event is sent all the same. On settings.changed: who changed the settings, absent for AgentBus's own changes (an import, an upgrade) and before 0.6.16. On session.archived: who archived the session or brought it back, absent for retention (before 0.7.4) and before 0.7.2. On approval.decided: who answered through the approvals API, absent when the gate or the runner ended it, and before 0.6.16."`
 	// Setting, Keys and File, only on settings.changed: which setting
 	// changed, the names of what changed, and on an import the file it came
 	// from. Never a value.
@@ -762,7 +801,7 @@ type Event struct {
 	// It is not Session on purpose: turn.ended joins no session's stream and
 	// never makes a session appear (jobs/ended.go). Only control writes
 	// turn.ended (jobs.RunnerKinds), so a runner never names it.
-	JobSession string `json:"job_session,omitempty" doc:"On turn.asked, turn.taken and turn.ended: the session control gave the turn's job when it made it. On on.registered and on.removed: the session the on delivers to. Not the event's session: these events belong to no session's stream, and the session may not be in the record (a turn refused before its session existed)."`
+	JobSession string `json:"job_session,omitempty" names:"session" doc:"On turn.asked, turn.taken and turn.ended: the session control gave the turn's job when it made it. On on.registered, on.removed and on.skipped: the session the on delivers to, or a timer's turns go to. Not the event's session: these events belong to no session's stream, and the session may not be in the record (a turn refused before its session existed)."`
 	// JobWorkspace, only on turn.ended, turn.asked and turn.taken: the workspace control gave the
 	// turn's job (queue.Spec.Workspace), so the put-away a turn's end
 	// queues finds its workspace even when the turn never started: one
@@ -951,7 +990,9 @@ type Event struct {
 	// person. Another agent's turn asked for it through the API, or AgentBus
 	// started it to deliver the result of work this session asked for. On a
 	// session.created or workspace.created: the agent's turn that made it.
-	Origin *Origin `json:"origin,omitempty" doc:"On a run's turn.started: who started this turn when the person did not. On session.created and workspace.created: the agent's turn that made it (kind asked). On a program's own event: the agent's turn that wrote it. Absent for what the person started or made."`
+	// Automation, only on the automation.* events.
+	Automation *Automation `json:"automation,omitempty" doc:"On the automation.* events: the automation, its run or the run's step the event is of."`
+	Origin     *Origin     `json:"origin,omitempty" doc:"On a run's turn.started: who started this turn when the person did not. On session.created and workspace.created: the agent's turn that made it (kind asked). On a program's own event: the agent's turn that wrote it. Absent for what the person started or made."`
 	// Replayed, only on model.requested: how many messages of the earlier
 	// turn's history the gateway put in front of this request.
 	Replayed int `json:"replayed,omitempty" doc:"On model.requested: how many messages of the earlier turn's history the gateway put in front of this request. Absent when it put none."`
@@ -1149,9 +1190,9 @@ type Updated struct {
 	TheirsCheckpoint string             `json:"theirs_checkpoint,omitempty" doc:"On a clean update: the copy's checkpoint of the folder as it was read (from)."`
 	MergedCheckpoint string             `json:"merged_checkpoint,omitempty" doc:"On a clean update: the copy's checkpoint of the merge (to)."`
 	By               *By                `json:"by,omitempty" doc:"Who asked for the update, by the kind of token it came with. Never the token itself."`
-	Conflicts        []string           `json:"conflicts,omitempty" doc:"On a conflict: the folder-relative files that conflicted, sorted. Nothing changed; the agent can be asked to resolve them in a turn."`
+	Conflicts        []string           `json:"conflicts,omitempty" doc:"On a conflict: the folder-relative files that conflicted, sorted. Nothing changed. On an updated or merged result: the files the folder conflicts in now, when the update finished an earlier one that had stopped and took in no more than that. The agent can be asked to resolve them in a turn."`
 	Unresolved       []string           `json:"unresolved,omitempty" doc:"On a merge: the folder-relative files that changed on both sides, sorted, now in the copy with both sides between conflict markers."`
-	Left             []applied.LeftFile `json:"left,omitempty" doc:"On an update a running turn's agent asked for: the paths its write left as they were (a folder in the way, a nested repository, a file changed while it wrote, a file whose content was replaced and kept), each with what it held then. They are in unresolved too. An apply refuses one that still holds it; a turn that changes the path resolves it."`
+	Left             []applied.LeftFile `json:"left,omitempty" doc:"The paths the update's write left as they were (a folder in the way, a nested repository, an ignored file, a file the folder no longer ignores, a file changed while it wrote, a file whose content was replaced and kept), each with what it held then. They are in unresolved too. An apply refuses one that still holds it; a turn that changes the path resolves it."`
 	Unmergeable      []string           `json:"unmergeable,omitempty" doc:"On a merge that changed nothing (result conflict): the conflicting files conflict markers cannot show -- not text, a link, or removed on one side -- sorted."`
 	Error            string             `json:"error,omitempty" doc:"Why the update failed."`
 }
@@ -1199,14 +1240,14 @@ type PackageRef struct {
 // the token itself.
 type By struct {
 	Kind    string `json:"kind" doc:"person (an API key) or agent (a turn's own token). Only on a note's from: agentbus, for a result AgentBus delivered."`
-	Session string `json:"session,omitempty" doc:"agent: the session of the turn whose token asked."`
-	Turn    string `json:"turn,omitempty" doc:"agent: the turn whose token asked."`
+	Session string `json:"session,omitempty" names:"session" doc:"agent: the session of the turn whose token asked."`
+	Turn    string `json:"turn,omitempty" names:"session:Session" doc:"agent: the turn whose token asked."`
 	// Agent is the saved agent the asking turn ran as, read from its token.
-	Agent ids.AgentID `json:"agent,omitempty" doc:"agent: the saved agent the turn whose token asked ran as, read from that token. Absent for a turn named by harness alone, and on events stored before 0.6.14."`
+	Agent ids.AgentID `json:"agent,omitempty" names:"agent" doc:"agent: the saved agent the turn whose token asked ran as, read from that token. Absent for a turn named by harness alone, and on events stored before 0.6.14."`
 	// KeyID and KeyName: the API key the person asked with, from control's
 	// table of them. Never its value.
-	KeyID   string `json:"key_id,omitempty" doc:"person: the id of the API key the person asked with. Absent before 0.6.15."`
-	KeyName string `json:"key_name,omitempty" doc:"person: the name of the API key the person asked with, as control keeps it. Absent before 0.6.15."`
+	KeyID   string `json:"key_id,omitempty" names:"key" doc:"person: the id of the API key the person asked with. Absent before 0.6.15."`
+	KeyName string `json:"key_name,omitempty" names:"key:KeyID" doc:"person: the name of the API key the person asked with, as control keeps it. Absent before 0.6.15."`
 }
 
 // The kinds of a By.
@@ -1329,17 +1370,125 @@ func NotesGiven(e Event) []int64 {
 
 // Origin says who started a turn when the person did not.
 type Origin struct {
-	Kind string `json:"kind" doc:"asked: another agent's turn started this turn through the API with its turn token. result: AgentBus started this turn to deliver the result of work this session asked for; text is that result. Its prompt starts [AgentBus notice: result, from agent <name>] ([AgentBus notice: command result, from AgentBus] for a command) and names the agent, the turn, its state and session, the changed files (in at most 20 lines, and one for the rest: in a longer list a folder with many is one line, with how many were added, modified and deleted), and the reply (at most 8 KiB). A review's findings are in its reply. retry: AgentBus started this turn to go on with its session's turn that failed because the model's vendor could not be reached (no connection could be made); turn is that failed turn. It waits before it starts, longer each try, and a turn that fails the same way gets the next try, up to a limit; until the last of them ends, an asker of the session is not told. A turn made later in the session, or a stop of the failed turn, ends a retry that has not started: it reads canceled, and its error says it was not needed and why."`
+	Kind string `json:"kind" doc:"asked: another agent's turn started this turn through the API with its turn token. result: AgentBus started this turn to deliver the result of work this session asked for; text is that result. Its prompt starts [AgentBus notice: result, from agent <name>] ([AgentBus notice: command result, from AgentBus] for a command) and names the agent, the turn, its state and session, the changed files (in at most 20 lines, and one for the rest: in a longer list a folder with many is one line, with how many were added, modified and deleted), and the reply (at most 8 KiB). A review's findings are in its reply. retry: AgentBus started this turn to go on with its session's turn that failed because the model's vendor could not be reached (no connection could be made); turn is that failed turn. It waits before it starts, longer each try, and a turn that fails the same way gets the next try, up to a limit; until the last of them ends, an asker of the session is not told. A turn made later in the session, or a stop of the failed turn, ends a retry that has not started: it reads canceled, and its error says it was not needed and why. on: a timer (POST /api/v0/ons) started this turn, asked for with the timer's key; on names it and due says when it was due. automation: a step of an automation's run asked for this turn; automation, run and step name it, and session and turn the turn that started the run, absent when an API key did. What its prompt holds of an earlier step's result is marked there as that agent's words."`
 	// For asked: the session and turn that asked. For result: the session
 	// and turn of the work whose result this is.
-	Session string `json:"session,omitempty" doc:"asked: the session of the turn that asked. result: the session the work ran in. retry: the turn's own session."`
-	Turn    string `json:"turn,omitempty" doc:"asked: the turn that asked. result: the work's turn. retry: the failed turn it goes on with."`
+	Session string `json:"session,omitempty" doc:"asked: the session of the turn that asked. result: the session the work ran in. retry: the turn's own session. automation: the session of the turn that started the run."`
+	Turn    string `json:"turn,omitempty" doc:"asked: the turn that asked. result: the work's turn. retry: the failed turn it goes on with. automation: the turn that started the run."`
 	// TurnKind, for result: the kind of the work's turn. A turn.started
 	// stored before 0.4 holds job and job_kind instead.
-	TurnKind string `json:"turn_kind,omitempty" doc:"result: turn or review: the kind of the work's turn."`
+	TurnKind string `json:"turn_kind,omitempty" doc:"result: turn or review: the kind of the work's turn. automation: the result is a run's, which automation and run name."`
 	Agent    string `json:"agent,omitempty" doc:"result: the saved agent, or harness, that did the work."`
 	// ReplyTo, for result: the message the delivered work answers.
 	ReplyTo ids.MessageID `json:"reply_to,omitempty" doc:"result: the id of the message the delivered work answers: the latest message its session was given before the work ended, not counting results delivered into it. For an ask_agent session it is the ask (ask_agent's message). Absent for a command's result and for work asked for before 0.6.14."`
+	// MadeIn, on a session.created, in place of Session: the session whose turn
+	// opened this one and hears no result of it, or made the timer that did. Not
+	// Session: an archive of that one leaves this one alone (store.UnderCopy reads both).
+	MadeIn string `json:"made_in,omitempty" doc:"On a session.created, in place of session: the session of the turn that opened this one with report none, of the turn whose run's step opened it, or, for on, of the turn that registered the timer. This session is then below none, and an archive of that one leaves it alone. Absent when a key did."`
+	// On and Due, for on: the timer, and the due time it fired for.
+	On  string     `json:"on,omitempty" doc:"on: the id of the timer that started the turn (on_...)."`
+	Due *time.Time `json:"due,omitempty" doc:"on: when the turn was due, in UTC."`
+	// Automation, Run and Step, for automation: the step that asked. Session
+	// and Turn are then the turn that started the run. For the result of a run,
+	// Automation and Run name it.
+	Automation string `json:"automation,omitempty" doc:"automation: the automation's name. result, of a run: its automation's name."`
+	Run        string `json:"run,omitempty" doc:"automation: the run, as GET /api/v0/automations/runs/{id} reads it. result, of a run: the run whose result this is."`
+	Step       string `json:"step,omitempty" doc:"automation: the step of the run that started the turn."`
+	// Title is never recorded: the turn views fill it as they are read.
+	Title string `json:"title,omitempty" names:"automation:Automation,leave" doc:"automation, and result of a run: the automation's title, from its file as the run started with it. Only on the turns and the sessions the API answers with (GET /api/v0/turns, GET /api/v0/sessions, and one of either), never in the record. Absent when your key may not read the automation."`
+}
+
+// StepOrigin is the origin of what a step of an automation's run makes: a turn,
+// or a session. session and turn are those of the turn that started the run,
+// "" when an API key did.
+func StepOrigin(automation, run, step, session, turn string) *Origin {
+	return &Origin{Kind: OriginAutomation, Automation: automation, Run: run, Step: step, Session: session, Turn: turn}
+}
+
+// A field that names a thing says so in its tag names, for the types of the on.*
+// and automation.* events here and of the API's views of ons, automations and
+// runs: the kind of the thing (session, turn, run, automation, agent or key), of a
+// value or a list of them. One that goes with a thing another field names, such as
+// a key's name or a turn beside its session, is <kind>:<Field>, and that field is
+// asked; of a struct, Field is one of its own. What a reader may not read makes what
+// holds the field unread too, up to the
+// first field tagged leave, which is left out alone: in an event, by and an
+// automation's key_id. api's
+// eventReader asks (api/names.go), and its test holds each field to a tag or to a
+// reason for none.
+//
+// The kind reason is of why something failed, as a view tells it: whole, or a fixed
+// sentence (api's eventReader.reason).
+
+// Automation is what an automation.* event is of: an automation, a run of it,
+// or one step of a run.
+type Automation struct {
+	ID      string `json:"id,omitempty" doc:"The automation's id (am_ and 16 hex digits). One added again under its old name has another."`
+	Name    string `json:"name,omitempty" doc:"The automation's name."`
+	Version int    `json:"version,omitempty" doc:"Its file's version."`
+	Digest  string `json:"digest,omitempty" doc:"The SHA-256 of package_file, in hex."`
+	// File is the package as control read it, JSON.
+	File json.RawMessage `json:"package_file,omitempty" doc:"On automation.added: the package, as GET /api/v0/automations/{id} shows it."`
+
+	Run     string `json:"run,omitempty" doc:"The run (ar_ and 16 hex digits)."`
+	Trigger string `json:"trigger,omitempty" doc:"On automation.run.started: what started it: call, step (a step of another run), schedule or event."`
+	// On, Due and Event say which firing of which on started it.
+	On    string           `json:"on,omitempty" doc:"On automation.run.started, for schedule and event: the on that started it."`
+	Due   *time.Time       `json:"due,omitempty" doc:"On automation.run.started, for schedule: when it was due, in UTC."`
+	Event *AutomationEvent `json:"event,omitempty" doc:"On automation.run.started, for event: what the file reads as {event.<field>}."`
+	// Origin is the step whose call started it.
+	Origin  *Origin         `json:"origin,omitempty" names:"run:Run" doc:"On automation.run.started, for step: the step that started it, as the origin of a turn names one (kind automation). That step ends when this run does."`
+	Inputs  json.RawMessage `json:"inputs,omitempty" doc:"On automation.run.started: the run's inputs, with the defaults of those left out."`
+	KeyID   string          `json:"key_id,omitempty" names:"key,leave" doc:"On automation.run.started: the id of the key every step is asked with, as that key is when the step starts: the API key that started the run, the key of the agent whose turn did, or, started by a schedule or an event, the key that added the automation. On automation.added: that key. Left out for a reader whose own key it is not and who may not read it (getKey)."`
+	Session string          `json:"session,omitempty" doc:"On automation.run.started: the session of turn, where the run's result is delivered, but a step's. On automation.step.ended: the session of the step's turn."`
+	Turn    string          `json:"turn,omitempty" doc:"On automation.run.started: the turn that started it, or, for a schedule or an event, that added the automation: its steps reach no further than it. Absent for an API key. On automation.step.ended: the turn the step started."`
+
+	Runs []string `json:"below_runs,omitempty" names:"run" doc:"On automation.run.started: the runs this one is below, as the turn that started it is. To stop one of them stops this one."`
+	Via  []string `json:"via,omitempty" names:"automation" doc:"On automation.run.started: the names of the automations on the way to this run. One in it starts neither by an event nor as a step for work below this run."`
+
+	Step string          `json:"step,omitempty" doc:"The step, by its id in the file. On automation.run.ended: the step that failed."`
+	Tool string          `json:"tool,omitempty" doc:"On automation.step.started: the tool the step uses."`
+	With json.RawMessage `json:"with,omitempty" doc:"On automation.step.started: the tool's inputs, with every reference filled. On automation.added: the inputs given as it was added."`
+	// Answer is the step's result, under a name that is none of OwnKeys, so a
+	// credential in it is hidden.
+	Answer  string          `json:"answer,omitempty" doc:"On automation.step.ended: the step's result, at most 32 KiB."`
+	Fields  json.RawMessage `json:"step_fields,omitempty" doc:"On automation.step.ended of a call that started no turn: the fields of its answer another step reads, by name, or the outputs of the run it started."`
+	Started string          `json:"started_run,omitempty" names:"run" doc:"On automation.step.ended: the run the step started."`
+	Outputs json.RawMessage `json:"outputs,omitempty" doc:"On automation.run.ended, completed: the run's result, by name."`
+}
+
+// ErrorOf says who wrote an error. It is told where the error is written and goes
+// with it. None, or an author not of the list, is AgentBus.
+type ErrorOf struct {
+	Author string `json:"author" doc:"agentbus (a refusal, or why it could not go on), turn (the agent's own error) or service (an integration's tool, or a model's vendor, answered with one). What a turn or a service said is content, which whoever reads the run reads."`
+	Kind   string `json:"kind,omitempty" doc:"For agentbus, of what kind it is: not_allowed, not_found, full, refused, stopped or failed (it could not go on)."`
+}
+
+// Content says that a turn or a service wrote the error, so it is told as its other
+// words are.
+func (o *ErrorOf) Content() bool {
+	return o != nil && (o.Author == ErrorTurn || o.Author == ErrorService)
+}
+
+// Who writes an error, and what kinds AgentBus's own are of.
+const (
+	ErrorAgentBus = "agentbus"
+	ErrorTurn     = "turn"
+	ErrorService  = "service"
+
+	WhyNotAllowed = "not_allowed"
+	WhyNotFound   = "not_found"
+	WhyFull       = "full"
+	WhyRefused    = "refused"
+	WhyStopped    = "stopped"
+	WhyFailed     = "failed"
+)
+
+// AutomationEvent is the event that started a run.
+type AutomationEvent struct {
+	Turn    string `json:"turn" names:"session:Session" doc:"The turn that ended."`
+	Session string `json:"session" names:"session" doc:"Its session."`
+	Agent   string `json:"agent,omitempty" names:"agent" doc:"Its saved agent, by name."`
 }
 
 // Origin kinds.
@@ -1347,6 +1496,9 @@ const (
 	OriginAsked  = "asked"
 	OriginResult = "result"
 	OriginRetry  = "retry"
+	OriginOn     = "on"
+	// OriginAutomation: a step of an automation's run.
+	OriginAutomation = "automation"
 )
 
 // Sink receives events. Implementations must be safe for concurrent use.
@@ -1442,14 +1594,25 @@ type Join struct {
 	Reason  string     `json:"reason,omitempty" doc:"On runner.declined: refused, withdrawn or expired."`
 }
 
-// On is the on an on.registered or on.removed is about: ids and fixed words.
+// On is the on an on.registered, on.removed or on.skipped is about: ids, times
+// and fixed words, never a timer's prompt.
 type On struct {
 	ID      string `json:"id" doc:"The on's id, as GET /api/v0/ons lists it."`
-	Event   string `json:"event" doc:"What it waits for: turn.completed or command.ended."`
-	Watches string `json:"watches,omitempty" doc:"The session whose turns it watches. Absent for an on over one turn or command."`
+	Event   string `json:"event" doc:"What it waits for: turn.completed, command.ended, or timer for a due time."`
+	Watches string `json:"watches,omitempty" names:"session" doc:"The session whose turns it watches. Absent for an on over one turn or command."`
 	Subject string `json:"subject,omitempty" doc:"The one turn or command it waits for. Absent for an on over a session."`
 	Report  string `json:"report,omitempty" doc:"When an on over a session delivers: done (once the session has nothing in flight) or every (each turn)."`
-	Reason  string `json:"reason,omitempty" doc:"On on.removed: why it ended, fired or withdrawn."`
+	Reason  string `json:"reason,omitempty" doc:"On on.removed: why it ended, fired, withdrawn, key_ended or run_stopped (a run of an automation it was made below was stopped). On on.skipped: why nothing was started, missed, overlap, refused or circle."`
+	// Of one that starts an automation.
+	Automation        string `json:"automation,omitempty" names:"automation" doc:"The automation it starts a run of."`
+	WatchesAgent      string `json:"watches_agent,omitempty" names:"agent" doc:"For one that starts an automation by an event: the agent whose turns it watches, by name."`
+	WatchesAutomation string `json:"watches_automation,omitempty" names:"automation" doc:"For one that starts an automation by an event: the automation whose steps' turns it watches."`
+	Turn              string `json:"turn,omitempty" names:"turn" doc:"On on.skipped of an on over an event: the turn that ended."`
+	// A timer's schedule and due time.
+	Every    string     `json:"every,omitempty" doc:"For a timer: its interval, such as 30m."`
+	Cron     string     `json:"cron,omitempty" doc:"For a timer: its five cron fields, read in timezone."`
+	Timezone string     `json:"timezone,omitempty" doc:"For a timer with cron: its IANA timezone."`
+	Due      *time.Time `json:"due,omitempty" doc:"For a timer, in UTC. On on.registered: its first due time. On on.skipped: the due time that was skipped."`
 }
 
 // LeftOut names an event of a turn that is not in the record because of its

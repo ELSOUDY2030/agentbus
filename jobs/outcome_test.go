@@ -90,7 +90,7 @@ func (e *outcomeEnv) kinds(t *testing.T, session string) map[event.Kind]int {
 // the ones sent; a runner cannot send a turn.changed of its own.
 func TestTurnChangedKeptOnce(t *testing.T) {
 	e := newOutcomeEnv(t)
-	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{}); err != nil {
+	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x"}, queue.Links{}); err != nil {
 		t.Fatal(err)
 	}
 	j, base := e.take(t, queue.KindTurn)
@@ -150,7 +150,7 @@ func TestTurnAppliedKept(t *testing.T) {
 	e := newOutcomeEnv(t)
 	by := &queue.By{Kind: event.ByAgent, Session: "s_asker", Turn: "t_asker"}
 	links := queue.Links{AppliesTurn: "t_2", AppliesJob: "job_x", AppliesTurns: []string{"t_1", "t_2"}, ApplyBy: by}
-	spec := queue.Spec{Harness: "claude", Session: "s_1", Machine: testConnector, FolderRef: "fld_0123456789abcdef", ApplyTo: "blob2",
+	spec := queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: "s_1", Machine: testConnector, FolderRef: "fld_0123456789abcdef", ApplyTo: "blob2",
 		CheckLeft: []queue.LeftFile{{Path: "b.txt", Hash: "h", Update: "u1"}},
 		Against:   &applied.Against{Update: "u1", Markers: []string{"u1"}, Left: []applied.LeftFile{{Path: "b.txt", Hash: "h", Update: "u1"}}}}
 	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindApply, "a1", spec, links); err != nil {
@@ -444,12 +444,12 @@ func TestOutcomeBeforeFinish(t *testing.T) {
 					var res queue.Result
 					switch kind {
 					case queue.KindTurn:
-						if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{}); err != nil {
+						if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x"}, queue.Links{}); err != nil {
 							t.Fatal(err)
 						}
 						res = queue.Result{Changes: turnChanges("cp2")}
 					case queue.KindApply:
-						spec := queue.Spec{Harness: "claude", Session: "s_1", Machine: testConnector, FolderRef: "fld_0123456789abcdef", ApplyTo: "blob2"}
+						spec := queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: "s_1", Machine: testConnector, FolderRef: "fld_0123456789abcdef", ApplyTo: "blob2"}
 						if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindApply, "a1", spec, queue.Links{AppliesTurn: "t_1"}); err != nil {
 							t.Fatal(err)
 						}
@@ -533,7 +533,7 @@ func TestOutcomeBeforeFinish(t *testing.T) {
 func TestRestartAndFinishRouteRace(t *testing.T) {
 	e, _, _ := newFailingEnv(t)
 	for i := range 50 {
-		if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{}); err != nil {
+		if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x"}, queue.Links{}); err != nil {
 			t.Fatal(err)
 		}
 		j, base := e.take(t, queue.KindTurn)
@@ -572,7 +572,7 @@ func TestRacingFinishes(t *testing.T) {
 	e, _, _ := newFailingEnv(t)
 	e.up(t)
 	for i := range 20 {
-		if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{}); err != nil {
+		if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x"}, queue.Links{}); err != nil {
 			t.Fatal(err)
 		}
 		j, base := e.take(t, queue.KindTurn)
@@ -608,7 +608,7 @@ func TestNoFinishedJobWithoutOutcome(t *testing.T) {
 	e, _, _ := newFailingEnv(t)
 	e.up(t)
 	for i := range 20 {
-		if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{}); err != nil {
+		if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x"}, queue.Links{}); err != nil {
 			t.Fatal(err)
 		}
 		j, base := e.take(t, queue.KindTurn)
@@ -668,7 +668,7 @@ func startFinisher(t *testing.T, s *Server) {
 // an attempt's snapshot request is not a route.
 func TestSnapshotRouteRetired(t *testing.T) {
 	e := newOutcomeEnv(t)
-	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{}); err != nil {
+	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x"}, queue.Links{}); err != nil {
 		t.Fatal(err)
 	}
 	_, base := e.take(t, queue.KindTurn)

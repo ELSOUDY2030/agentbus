@@ -91,7 +91,8 @@ func TestNoAgentWithoutItsOwnKey(t *testing.T) {
 // act with, and none stands in for one.
 func TestATurnNeedsItsAgentsKey(t *testing.T) {
 	q := keysQueue(t)
-	for _, spec := range []Spec{{Harness: "claude", AgentID: "a_nobody", Folder: "/x", Prompt: "hi"}, {Harness: "nothing", Folder: "/x", Prompt: "hi"}} {
+	for _, spec := range []Spec{{Harness: "claude", AgentID: "a_nobody", Folder: "/x", Prompt: "hi"}, {Harness: "nothing", Folder: "/x", Prompt: "hi"},
+		{Harness: "claude", Folder: "/x", Prompt: "hi"}} { // a harness's name alone is no agent
 		if _, _, err := q.Create(DefaultTeam, KindTurn, "", spec, Links{}); !errors.Is(err, ErrNoAgentKey) {
 			t.Errorf("%+v: %v, want ErrNoAgentKey", spec, err)
 		}
@@ -99,46 +100,45 @@ func TestATurnNeedsItsAgentsKey(t *testing.T) {
 	j := treeJob(t, q, Links{})
 	var agent string
 	if err := q.db.QueryRow(`SELECT agent FROM api_keys WHERE id = ?`, j.Spec.AgentKey).Scan(&agent); err != nil || agent != "claude" {
-		t.Errorf("a turn on claude by name acts with %q (%v), want the built-in agent's key", agent, err)
+		t.Errorf("a turn on claude acts with the key of %q (%v), want its agent's", agent, err)
 	}
 }
 
-// A turn that waits acts with its agent's key, so it is refused when a runner
-// would take it once that key has ended: by a revoke of it, of one above it, or
-// by the agent's removal. Its result names the key. The end of the key that asked
-// for it changes nothing.
-func TestAWaitingTurnIsHeldToItsAgentsKeyAtTheTake(t *testing.T) {
+// A turn that waits belongs to its agent's key and to the one that asked for it, so it
+// is refused when a runner would take it once one has ended: by a revoke of it, of one
+// above it, or by the agent's removal. Its result says so and names no key.
+func TestAWaitingTurnIsHeldToItsKeysAtTheTake(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		end  func(*Queue, Key, Key, string) (string, error) // answers the key that ended it, if one did
+		end  func(*Queue, Key, Key, string) error
 	}{
-		{"the key that asked", func(q *Queue, first, _ Key, _ string) (string, error) {
-			_, err := q.RevokeKey(DefaultTeam, first.ID, time.Now())
-			return "", err
+		{"the key that asked", func(q *Queue, first, _ Key, _ string) error {
+			_, err := q.RevokeKey(DefaultTeam, first.ID)
+			return err
 		}},
-		{"its agent's key", func(q *Queue, _, _ Key, own string) (string, error) {
-			_, err := q.RevokeKey(DefaultTeam, own, time.Now())
-			return own, err
+		{"its agent's key", func(q *Queue, _, _ Key, own string) error {
+			_, err := q.RevokeKey(DefaultTeam, own)
+			return err
 		}},
-		{"the key above its agent's", func(q *Queue, _, maker Key, _ string) (string, error) {
-			_, err := q.RevokeKey(DefaultTeam, maker.ID, time.Now())
-			return maker.ID, err
+		{"the key above its agent's", func(q *Queue, _, maker Key, _ string) error {
+			_, err := q.RevokeKey(DefaultTeam, maker.ID)
+			return err
 		}},
-		{"its agent removed", func(q *Queue, _, _ Key, own string) (string, error) {
-			return own, q.RemoveAgent("a_waits", agentrow.Change{Keys: []string{"a_waits"}})
+		{"its agent removed", func(q *Queue, _, _ Key, _ string) error {
+			return q.RemoveAgent("a_waits", agentrow.Change{Keys: []string{"a_waits"}})
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			q, _ := open(t)
-			first, _, err := q.CreateKey(DefaultTeam, "first", false, policy.Spec{}, "", "h-first", time.Now())
+			first, _, err := q.CreateKey(DefaultTeam, "first", false, policy.Spec{}, nil, "h-first", time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
-			maker, _, err := q.CreateKey(DefaultTeam, "maker", false, policy.Spec{}, "", "h-maker", time.Now())
+			maker, _, err := q.CreateKey(DefaultTeam, "maker", false, policy.Spec{}, nil, "h-maker", time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
-			own, err := q.AddAgent("a_waits", json.RawMessage(`{"id":"a_waits"}`), policy.Spec{}, agentrow.Change{Ref: maker.ID, Keys: []string{"a_waits"}})
+			own, err := q.AddAgent("a_waits", json.RawMessage(`{"id":"a_waits"}`), policy.Spec{}, agentrow.Change{Asker: byRef(maker.ID), Keys: []string{"a_waits"}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -147,20 +147,16 @@ func TestAWaitingTurnIsHeldToItsAgentsKeyAtTheTake(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := runner(t, q, 1)
-			ended, err := c.end(q, first, maker, own)
-			if err != nil {
+			if err := c.end(q, first, maker, own); err != nil {
 				t.Fatal(err)
 			}
 			got, _, ok, _, err := q.Take(r.ID, lease, LaneInteractive)
-			if err != nil || ok != (ended == "") {
-				t.Fatalf("took %s %v (%v), want taken %v", got.ID, ok, err, ended == "")
-			}
-			if ok {
-				return
+			if err != nil || ok {
+				t.Fatalf("took %s %v (%v), want none", got.ID, ok, err)
 			}
 			got = get(t, q, j.ID)
-			if res, _ := ReadResult(got.Result); got.State != Cancelled || got.Reason != ReasonRevoked || !strings.Contains(res.Refused, ended) || res.Status != 403 {
-				t.Errorf("the waiting turn: %s %q %+v, want cancelled, revoked, naming %s", got.State, got.Reason, res, ended)
+			if res, _ := ReadResult(got.Result); got.State != Cancelled || got.Reason != ReasonRevoked || res.Refused != keyEnded || res.Status != 403 {
+				t.Errorf("the waiting turn: %s %q %+v, want cancelled, revoked, naming no key", got.State, got.Reason, res)
 			}
 		})
 	}
@@ -178,7 +174,7 @@ func TestEveryKeysMakingAndEndIsDue(t *testing.T) {
 	t.Cleanup(func() { q.Close() })
 	mk := func(name string, signIn bool, by string) Key {
 		t.Helper()
-		k, _, err := q.CreateKeyBy(DefaultTeam, name, signIn, policy.Spec{}, by, "h-"+name, json.RawMessage(`{"kind":"person"}`), now)
+		k, _, err := q.CreateKeyBy(DefaultTeam, name, signIn, policy.Spec{}, byRef(by), "h-"+name, json.RawMessage(`{"kind":"person"}`), now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +188,7 @@ func TestEveryKeysMakingAndEndIsDue(t *testing.T) {
 	if err := q.RemoveAgent("a_gone", agentrow.Change{Keys: []string{"a_gone"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.RevokeKey(DefaultTeam, root.ID, now); err != nil {
+	if _, err := q.RevokeKey(DefaultTeam, root.ID); err != nil {
 		t.Fatal(err)
 	}
 	mk("cockpit", true, "") // below a new root
@@ -229,8 +225,8 @@ func TestEveryKeysMakingAndEndIsDue(t *testing.T) {
 			t.Errorf("key %s: made told %v, end told %v; want its making, and its end %v", name, made[id], ended[id], over)
 		}
 	}
-	// Two roots, script, the sign-in, the agent's, and the built-in ones twice.
-	if want := 5 + 2*len(builtIns()); n != want {
+	// Two roots, script, the sign-in, and the agent's.
+	if want := 5; n != want {
 		t.Errorf("%d keys, want %d", n, want)
 	}
 }
@@ -251,7 +247,7 @@ func TestAFileOfAnotherShapeIsRefused(t *testing.T) {
 	for _, c := range []struct {
 		mark string
 		want error
-	}{{"0.7.3", ErrNotUpgraded}, {"", ErrTooOld}, {"9.9.9", ErrOtherShape}} {
+	}{{"0.7.4", ErrNotUpgraded}, {"0.7.3", ErrTooOld}, {"", ErrTooOld}, {"9.9.9", ErrOtherShape}} {
 		db, err := OpenFile(path, false)
 		if err != nil {
 			t.Fatal(err)

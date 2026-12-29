@@ -81,7 +81,7 @@ func TestTurnUpdatesOutliveTheSweep(t *testing.T) {
 	turn, fturn := cs.changeset("d.txt", "turn\n")
 	orphan := cs.put([]byte("nobody's"))
 
-	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{}); err != nil {
+	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x"}, queue.Links{}); err != nil {
 		t.Fatal(err)
 	}
 	j, base := e.take(t, queue.KindTurn)

@@ -106,7 +106,7 @@ func TestWhichTurnsAreDelegated(t *testing.T) {
 	if !isDelegated(t, q, a) {
 		t.Fatalf("an asked turn is not delegated: tree %q session %q", a.Tree, a.Session)
 	}
-	m, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Session: ids.SessionID(a.Session), Prompt: "and this"}, Links{})
+	m, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(a.Session), Prompt: "and this"}, Links{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestUnknownLane(t *testing.T) {
 // opens a new session.
 func wsTurn(t *testing.T, q *Queue, ws, session, root string, asker bool) Job {
 	t.Helper()
-	sp := Spec{Harness: "claude", Workspace: ids.WorkspaceID(ws), Session: ids.SessionID(session), Prompt: "hi"}
+	sp := Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Workspace: ids.WorkspaceID(ws), Session: ids.SessionID(session), Prompt: "hi"}
 	var j Job
 	var err error
 	if asker {
@@ -203,7 +203,7 @@ func TestPersonsMessageGoesAheadOfQueuedDelegatedWork(t *testing.T) {
 	if err != nil || !ok || b1.ID != builders[0].ID {
 		t.Fatalf("the first builder: %v %v %s", ok, err, b1.ID)
 	}
-	reply, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Workspace: "ws_coord", Session: ids.SessionID(first.Session), Prompt: "[AgentBus] reply"},
+	reply, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Workspace: "ws_coord", Session: ids.SessionID(first.Session), Prompt: "[AgentBus] reply"},
 		Links{ResultOf: &ResultOf{Job: b1.ID, Kind: KindTurn}})
 	if err != nil {
 		t.Fatal(err)
@@ -280,7 +280,7 @@ func TestWaitingPerRunner(t *testing.T) {
 	a, b = setAtOnce(t, q, a, 1), setAtOnce(t, q, b, 1)
 	mk := func(machine string) {
 		t.Helper()
-		if _, _, err := q.CreateTurnLinked(DefaultTeam, "", Spec{Harness: "claude", FolderRef: refX, Machine: machine, Prompt: "hi"},
+		if _, _, err := q.CreateTurnLinked(DefaultTeam, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: machine, Prompt: "hi"},
 			asked("p", NewID("t_"), "p", 1), nil); err != nil {
 			t.Fatal(err)
 		}
@@ -315,7 +315,7 @@ func TestAgentTurnInItsRootSessionIsDelegated(t *testing.T) {
 	if _, ok := takeLane(t, q, r, LaneDelegated); !ok {
 		t.Fatal("the first delegated turn was not taken")
 	}
-	own, _, err := q.CreateTurnLinked(DefaultTeam, "", Spec{Harness: "claude", Session: "p", Prompt: "again"},
+	own, _, err := q.CreateTurnLinked(DefaultTeam, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: "p", Prompt: "again"},
 		asked("p", NewID("t_"), "p", 1), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -343,7 +343,7 @@ func TestReplyBetweenPersonsSessionsIsNotDelegated(t *testing.T) {
 	q, _ := open(t)
 	r := runner(t, q, 1)
 	for _, s := range []ids.SessionID{"s_a", "s_b"} {
-		if _, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Session: s, Prompt: "mine"}, Links{}); err != nil {
+		if _, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: s, Prompt: "mine"}, Links{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -356,7 +356,7 @@ func TestReplyBetweenPersonsSessionsIsNotDelegated(t *testing.T) {
 	if _, ok := takeLane(t, q, r, LaneDelegated); !ok {
 		t.Fatal("the delegated turn was not taken")
 	}
-	reply, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Session: "s_b", Prompt: "the result"},
+	reply, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: "s_b", Prompt: "the result"},
 		Links{ResultOf: &ResultOf{Job: NewID("job_"), Kind: KindTurn}, Chain: &Chain{Root: "s_a"}})
 	if err != nil {
 		t.Fatal(err)
@@ -366,7 +366,7 @@ func TestReplyBetweenPersonsSessionsIsNotDelegated(t *testing.T) {
 	}
 	// Into a session an agent started, a reply still waits for a place.
 	asked := delegated(t, q)
-	into, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Session: ids.SessionID(asked.Session), Prompt: "the result"},
+	into, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(asked.Session), Prompt: "the result"},
 		Links{ResultOf: &ResultOf{Job: NewID("job_"), Kind: KindTurn}, Chain: &Chain{Root: "p"}})
 	if err != nil {
 		t.Fatal(err)
@@ -449,7 +449,7 @@ func TestHousekeepingIsNotCountedAndAStoppedTurnFreesItsLane(t *testing.T) {
 func TestHeldTurnYieldsToLaterJobs(t *testing.T) {
 	q, _ := open(t)
 	a := capsRunner(t, q, nil, &Capabilities{Wall: testWall(), Machine: conA})
-	first := makeJob(t, q, Spec{Harness: "claude", FolderRef: refX, Machine: conA, Isolate: true})
+	first := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA, Isolate: true})
 	runJob(t, q, a, Result{Changeset: hexOf('1'), Checkpoint: "cp1"})
 	ws := ids.WorkspaceID(first.Session)
 	held := wsTurn(t, q, string(ws), first.Session, "", false)
@@ -485,7 +485,7 @@ func TestHeldFirstTurnYieldsToClose(t *testing.T) {
 		Storage: &StorageReport{State: DiskFull, Taking: &taking}}}); err != nil {
 		t.Fatal(err)
 	}
-	held := makeJob(t, q, Spec{Harness: "claude", FolderRef: refX, Machine: conA, Isolate: true})
+	held := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA, Isolate: true})
 	ws := CopyKey(held.Spec.Workspace, held.Session)
 	cl, created, err := q.CloseWorkspace(DefaultTeam, ws, conA, nil)
 	if err != nil || !created {
@@ -522,7 +522,7 @@ func heldWorkspace(t *testing.T) (q *Queue, a Runner, ws ids.WorkspaceID, sessio
 	t.Helper()
 	q, _ = open(t)
 	a = capsRunner(t, q, nil, &Capabilities{Wall: testWall(), Machine: conA})
-	first := makeJob(t, q, Spec{Harness: "claude", FolderRef: refX, Machine: conA, Isolate: true})
+	first := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA, Isolate: true})
 	runJob(t, q, a, Result{Changeset: hexOf('1'), Checkpoint: "cp1"})
 	ws = CopyKey(first.Spec.Workspace, first.Session)
 	gen := int64(0)
@@ -561,7 +561,7 @@ func TestCloseEndsHeldTurnInItsOwnEnd(t *testing.T) {
 	if st, why := jobState(t, q, held.ID); st != Failed || why != ClosedBeforeStart {
 		t.Fatalf("the held turn right after the close's end: %s %q, want failed with %q", st, why, ClosedBeforeStart)
 	}
-	again, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Workspace: ws, Session: ids.SessionID(session), Prompt: "again"}, Links{})
+	again, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Workspace: ws, Session: ids.SessionID(session), Prompt: "again"}, Links{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -90,7 +90,7 @@ func TestQueuedTurnSaysItsStartTime(t *testing.T) {
 		return failed, waiting[0]
 	}
 
-	first, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{})
+	first, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x"}, queue.Links{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -101,11 +101,12 @@ func TestAPackagesLinesAreHeldToTheMaker(t *testing.T) {
 	withAgents(t, e)
 	servePackage(t, e, "1", `{"policy":{"allow":[{"action":"read"},{"action":"send"}]}}`)
 	maker := keyWith(t, e, token, "maker", `"policy":{"allow":[{"action":"createAgent"},{"action":"read"}]}`)
+	before := len(e.api.cfg.Agents.List())
 	code, raw := with(t, e, maker.Key, "POST", "/api/v0/agents", `{"from":{"package":"test_role"}}`)
 	if code != http.StatusForbidden || !strings.Contains(raw, "allow[1]: "+maker.ID+" does not cover send") {
 		t.Fatalf("a line its maker lacks: %d %s, want 403 naming it", code, raw)
 	}
-	if list := e.api.cfg.Agents.List(); len(list) != 0 {
+	if list := e.api.cfg.Agents.List(); len(list) != before {
 		t.Fatalf("an agent was made: %+v", list)
 	}
 	if code, raw := with(t, e, maker.Key, "POST", "/api/v0/agents", `{"from":{"package":"test_role"},"policy":{"allow":[{"action":"read"}]}}`); code != http.StatusCreated {

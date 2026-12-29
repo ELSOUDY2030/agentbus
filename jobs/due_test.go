@@ -68,7 +68,7 @@ func dueNames(evs []event.Event) []string {
 func dueTurn(t *testing.T, q *queue.Queue, key, session string) queue.Job {
 	t.Helper()
 	j, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, key,
-		queue.Spec{Harness: "claude", Folder: "/x", Prompt: dueSecret, Session: ids.SessionID(session)}, queue.Links{})
+		queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: dueSecret, Session: ids.SessionID(session)}, queue.Links{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestDueFactsKeepTheirOrderPastAFailure(t *testing.T) {
 // insert (queue/retry.go), and has its turn.asked too, with its origin.
 func TestContinueIsAsked(t *testing.T) {
 	e := newRetryEnv(t)
-	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: dueSecret}, queue.Links{}); err != nil {
+	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: dueSecret}, queue.Links{}); err != nil {
 		t.Fatal(err)
 	}
 	first := e.run(t, agentFailed, func(j queue.Job) { e.call(t, j, 1, 502, gateway.Unreached) })
@@ -285,7 +285,7 @@ func TestRunDueWritesAtOnce(t *testing.T) {
 // and saved agent, or the person, with the key.
 func TestOnRegisteredSaysWho(t *testing.T) {
 	q, st := openQS(t)
-	k, _, err := q.CreateKey(queue.DefaultTeam, "deploy", false, policy.Root(), "", "h-deploy", time.Now())
+	k, _, err := q.CreateKey(queue.DefaultTeam, "deploy", false, policy.Root(), nil, "h-deploy", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +353,7 @@ func TestHiddenMessageIsAskedOnlyOnceItShows(t *testing.T) {
 			fin := queue.Finish{Status: queue.Finished, Session: a.Session, Workspace: &queue.Workspace{Kind: queue.WorkspaceCopy, Space: a.ID}}
 			switch how {
 			case "taken in":
-				notes, err := q.AttemptNotes(r.ID, at.ID, at.Number, true)
+				notes, err := q.AttemptNotes(r.ID, at.ID, at.Number)
 				if err != nil || len(notes) != 1 {
 					t.Fatalf("notes %+v %v", notes, err)
 				}

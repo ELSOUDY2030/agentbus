@@ -112,7 +112,7 @@ func TestXProcAgentHomeIsSharedBySessions(t *testing.T) {
 	t.Cleanup(func() { waitRunnerGoneAt(t, root) })
 	loginFake(t)
 	env := append(ownEnv(t).Environ(),
-		"AGENTBUS_HOME="+home, runnerFolderEnv(root),
+		usedHome(t, home), runnerFolderEnv(root),
 		"PATH="+fakeAgentDir(t, "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"ABTEST_FAKE_AGENT=1", "ABTEST_FAKE_STDOUT=done", "ABTEST_FAKE_HOME=1", "ABTEST_FAKE_OUT="+out,
 		"ANTHROPIC_BASE_URL=", "OPENAI_BASE_URL=", "CLAUDE_CONFIG_DIR=",
@@ -256,7 +256,7 @@ func TestXProcRealWallAgentHome(t *testing.T) {
 	bin := agentbusBinary(t)
 	x := &xproc{t: t, bin: bin, serverHome: shortHome(t), agentEnv: fakeLoginVars(t)}
 	addr := x.spawn(t, "server", []string{"server", "-listen", "127.0.0.1:0", "-replay=false"},
-		append(ownEnv(t).Environ(), "AGENTBUS_HOME="+x.serverHome), reListening)
+		append(ownEnv(t).Environ(), usedHome(t, x.serverHome)), reListening)
 	x.base, x.tok = "http://"+addr, readToken(t, x.serverHome)
 	root, folder := t.TempDir(), realTemp(t)
 	if err := os.WriteFile(filepath.Join(folder, "a.txt"), []byte("one\n"), 0o644); err != nil {

@@ -295,21 +295,12 @@ func (copyBackend) RestoreTo(s *Space, name string) error {
 	return ErrNoRestore
 }
 
-// RollbackUpdate keeps the existing in-place rollback for a merge whose
-// changesets could not be published. Staged Discard is a separate operation.
-func (copyBackend) RollbackUpdate(s *Space, name string) error {
-	if s.hasShadow() {
-		return s.restoreShadow(context.Background(), name)
-	}
-	return ErrNoRestore
-}
-
 // UpdateFrom brings the person's folder into the copy by a three-way merge in
 // the copy's private git repo (gitupdate.go). Only a shadow copy can do it; a
 // snapshot-built or legacy copy has no private git and is refused.
 func (copyBackend) UpdateFrom(s *Space, base string, folders FolderPaths, merge bool) (UpdateResult, error) {
 	if s.hasShadow() {
-		return s.updateFromFolder(context.Background(), base, folders, merge)
+		return s.mergeFolder(context.Background(), base, folders, merge, false)
 	}
 	return UpdateResult{}, ErrNoUpdate
 }
@@ -318,7 +309,7 @@ func (copyBackend) UpdateFrom(s *Space, base string, folders FolderPaths, merge 
 // copy can do it.
 func (copyBackend) UpdateInTurn(s *Space, base string, folders FolderPaths) (UpdateResult, error) {
 	if s.hasShadow() {
-		return s.updateInTurn(context.Background(), base, folders)
+		return s.mergeFolder(context.Background(), base, folders, true, true)
 	}
 	return UpdateResult{}, ErrNoUpdate
 }

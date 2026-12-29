@@ -30,7 +30,7 @@ func TestNoReplyNamesARunnersSignInID(t *testing.T) {
 	t.Parallel()
 	e := newJobsEnv(t)
 	const machine = "con_0123456789abcdef"
-	register := e.req(t, "POST", "/api/v0/runner/register", strings.NewReader(`{"name":"mac","protocol":13,"capabilities":{"machine":"`+machine+`"}}`))
+	register := e.req(t, "POST", "/api/v0/runner/register", strings.NewReader(`{"name":"mac","protocol":22,"capabilities":{"machine":"`+machine+`"}}`))
 	register.Header.Set("Authorization", "Bearer "+enrollTok)
 	resp, raw := do(t, register)
 	var run jobs.Enrolled
@@ -49,7 +49,7 @@ func TestNoReplyNamesARunnersSignInID(t *testing.T) {
 		t.Fatalf("report: %d %s", resp.StatusCode, raw)
 	}
 	// A session whose copy this runner holds.
-	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "p",
+	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "p",
 		FolderRef: "fld_0123456789abcdef", Machine: machine, Isolate: true}, queue.Links{}); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestMachineSignedInAgainKeepsItsRow(t *testing.T) {
 	}
 	join := func() (jobs.LoginStarted, string) {
 		t.Helper()
-		r := e.req(t, "POST", "/api/v0/runner/login", strings.NewReader(`{"name":"vm","protocol":13,"capabilities":{"os":"linux","machine":"`+machine+`"}}`))
+		r := e.req(t, "POST", "/api/v0/runner/login", strings.NewReader(`{"name":"vm","protocol":22,"capabilities":{"os":"linux","machine":"`+machine+`"}}`))
 		r.Header.Del("Authorization")
 		r.Header.Set("Content-Type", "application/json") // as agentbus join sends it
 		resp, raw := do(t, r)
@@ -176,7 +176,7 @@ func TestMachineSignedInAgainKeepsItsRow(t *testing.T) {
 		t.Fatalf("turns at once: %d %s", resp.StatusCode, raw)
 	}
 	// A session on the machine, its copy held by the first sign-in.
-	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "p",
+	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "p",
 		FolderRef: "fld_00000000000000dd", Machine: machine, Isolate: true}, queue.Links{}); err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestMachineSignedInAgainKeepsItsRow(t *testing.T) {
 
 	second, secondID := join()
 	// Approved, the machine is the new sign-in's at once.
-	r := e.req(t, "POST", "/api/v0/runner/heartbeat", strings.NewReader(`{"protocol":13,"generation":2}`))
+	r := e.req(t, "POST", "/api/v0/runner/heartbeat", strings.NewReader(`{"protocol":22,"generation":2}`))
 	r.Header.Set("Authorization", "Bearer "+first.Token)
 	if resp, raw := do(t, r); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("the old sign-in beats: %d %s, want 401", resp.StatusCode, raw)
@@ -208,7 +208,7 @@ func TestMachineSignedInAgainKeepsItsRow(t *testing.T) {
 		t.Fatalf("the machine's row: %+v, want %s with its turns at once 5 and its folder", r, machine)
 	}
 	// The session's next turn goes to the new sign-in.
-	next, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Session: ids.SessionID(j.Session), Harness: "claude", Prompt: "again"}, queue.Links{})
+	next, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Session: ids.SessionID(j.Session), Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "again"}, queue.Links{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -26,11 +26,7 @@ import (
 //     files stay as the clone found them.
 //
 // A copy that keeps no private git (an overlay on Linux, a copy built from a
-// snapshot) keeps no commit to reset to. A checkpoint taken
-// for a fork (Freeze) also keeps a frozen copy of its files then, in the
-// source's state, and every fork at that checkpoint is made from those
-// files, never from the live copy later. They stay until the source is closed,
-// and go with the rest of its state. A fork of such a copy at a checkpoint no Freeze took holds the
+// snapshot) keeps no commit to reset to. A fork of such a copy holds the
 // source's files as they are when the fork is made, ignored folders included;
 // the checkpoint must still be one the source holds.
 
@@ -134,78 +130,21 @@ func openFork(r Request) (*Space, error) {
 	return s, nil
 }
 
-// Freeze records s as it is now for a fork made from it later (a run_command
-// asked at this moment), and answers the checkpoint the fork names. A copy
-// with private git takes a checkpoint, which holds its files. A copy without
-// it takes one too, and keeps its files as they are now under name in its
-// state (frozenDir), which the fork is made from: its live files may change
-// before the fork is made. A retry of the same name finds them kept. They
-// are a whole copy of the files on a disk with no clonefile or reflinks, kept
-// until s is closed.
-func Freeze(s *Space, name string) (string, error) {
-	if !checkpointName.MatchString(name) || !gitRefSafe(name) {
-		return "", ErrBadName
-	}
-	b, ok := Get(s.Backend)
-	if !ok {
-		return "", &Refusal{refusedForkKind}
-	}
-	c, err := b.Checkpoint(s, name)
-	if err != nil {
-		return "", err
-	}
-	if s.hasShadow() {
-		return c.Name, nil
-	}
-	dst := s.frozenDir(name)
-	if exists(dst) {
-		return name, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return "", err
-	}
-	tmp := dst + ".part"
-	os.RemoveAll(tmp)
-	_, unlisted, err := cloneTree(s.stopCtx(), s.Dir, tmp)
-	if err == nil {
-		// A frozen copy that lacks a folder s saw would make a fork lack it.
-		err = forkSaw(s, unlisted)
-	}
-	if err != nil {
-		os.RemoveAll(tmp)
-		return "", err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
-		os.RemoveAll(tmp)
-		return "", err
-	}
-	return name, nil
-}
-
-// frozenDir is where Freeze keeps s's files for the fork named name.
-func (s *Space) frozenDir(name string) string { return filepath.Join(s.state(), "frozen", name) }
-
-// forkAsItIs makes s from src's files frozen at r.FromCheckpoint (Freeze),
-// or, for a checkpoint no Freeze took, the files src holds now, for a source
-// with no private git, and records them as s's Base in a private git of s's
-// own.
+// forkAsItIs makes s from the files src holds now, for a source with no
+// private git, and records them as s's Base in a private git of s's own.
 func forkAsItIs(r Request, src, s *Space) (*Space, error) {
-	from := src.frozenDir(r.FromCheckpoint)
-	if !exists(from) {
-		b, ok := Get(src.Backend)
-		if !ok {
-			return nil, &Refusal{refusedForkKind}
-		}
-		list, err := b.Checkpoints(src)
-		if err != nil {
-			return nil, err
-		}
-		if _, ok := findCheckpoint(list, r.FromCheckpoint); !ok {
-			return nil, &Refusal{refusedForkCheckpoint}
-		}
-		from = src.Dir
+	b, ok := Get(src.Backend)
+	if !ok {
+		return nil, &Refusal{refusedForkKind}
 	}
-	method, opaque, err := cloneTree(ctxOf(r), from, s.Root)
+	list, err := b.Checkpoints(src)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := findCheckpoint(list, r.FromCheckpoint); !ok {
+		return nil, &Refusal{refusedForkCheckpoint}
+	}
+	method, opaque, err := cloneTree(ctxOf(r), src.Dir, s.Root)
 	if err == nil {
 		err = forkSaw(src, opaque)
 	}
@@ -214,10 +153,8 @@ func forkAsItIs(r Request, src, s *Space) (*Space, error) {
 		return nil, err
 	}
 	s.Method, s.Opaque = method, append([]string(nil), src.Opaque...)
-	// Each top gets a repo of its own, built from what the files hold there:
-	// frozen files of a copy made before 0.6.11 can hold the person's .git
-	// (a clone's, with its worktree records and remotes, or a worktree's .git
-	// file), and the fork holds none of it (standalone.go).
+	// Each top gets a repo of its own, built from what the files hold there, so
+	// the fork holds nothing of the person's .git (standalone.go).
 	for _, name := range s.topNames() {
 		if err := ownGit(ctxOf(r), s.Root, name, s.gitScratch()); err != nil {
 			retire(s)
@@ -251,10 +188,6 @@ func forkAsItIs(r Request, src, s *Space) (*Space, error) {
 		retire(s)
 		return nil, err
 	}
-	// The frozen files stay in src's state while src lives: a second fork
-	// at this checkpoint, or this one made again after a later failure, is
-	// made from them too, never from src's files then (review P2, 2026-11-28).
-	// They go with the rest of src's state when src is closed (retire).
 	return s, nil
 }
 

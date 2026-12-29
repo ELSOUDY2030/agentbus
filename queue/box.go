@@ -11,8 +11,8 @@ package queue
 //     past the wall can write the folder. So a Direct agent asked in a Copy
 //     workspace is in the box there, whatever it asks;
 //   - its agent asks (Spec.AgentBox): a saved agent by its box: none, frozen
-//     on the job as its mode is. A turn on no saved agent has no such field,
-//     so it runs as its asker does (builtInBox);
+//     on the job as its mode is; a command, and an agent of box: asker, as
+//     whoever asks runs (askedBox);
 //   - the key it acts with allows it (policy.BoxAsk).
 //
 // The key is read once, in Start, by the very lines the attempt is pinned with
@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/staysup/agentbus/harness"
 	"github.com/staysup/agentbus/policy"
 )
 
@@ -37,26 +38,82 @@ func NoBox(kind string, spec Spec) bool {
 	return kind == KindTurn && spec.AgentBox == policy.BoxNone && (spec.Scratch != "" || TurnMode(kind, spec) == ModeDirect)
 }
 
-// builtInBox is the box a turn on no saved agent asks for (a harness named by
-// itself, a command line): the one the turn that asked for it, or that made
-// the on delivering to it, runs in. So a turn in the box cannot step out of it
-// by handing a command to the shell. One no turn asked for is the person's
-// own, and asks for none, as it always ran.
-func builtInBox(db rowReader, team string, l Links) (string, error) {
-	turn := askerTurn(l)
-	if turn == "" {
+// isCommand says a turn of spec runs a command line and no model (the shell,
+// harness.Info.NoModel). It is no agent's: it has no row, no mode and no key of
+// its own, and what an agent's row would say of it is its caller's (callerKey,
+// askedBox).
+func isCommand(spec Spec) bool {
+	h, ok := harness.Get(spec.Harness)
+	return ok && h.Info().NoModel
+}
+
+// commandOf is spec, a command's asked for with links l, as it may run: on its
+// caller's key (callerKey), in its caller's box (askedBox), and in the wall that
+// follows.
+func commandOf(tx *sql.Tx, team string, spec Spec, l Links) (Spec, error) {
+	var err error
+	if spec.AgentKey, err = callerKey(tx, team, l); err != nil {
+		return spec, err
+	}
+	if spec.AgentBox, err = askedBox(tx, team, spec, l); err != nil {
+		return spec, err
+	}
+	spec.Wall = WallOf(KindTurn, spec)
+	return spec, nil
+}
+
+// callerKey is the key a command acts with: that of whoever asks for it with
+// links l, the asking turn's (an on's maker is one that asks), or the API key,
+// or the root for the person with none. ErrNoAgentKey when none is found: such
+// a command is never made, so it never runs on a wider key in its place.
+func callerKey(db rowReader, team string, l Links) (key string, err error) {
+	switch turn := askerTurn(l); {
+	case turn != "":
+		key, err = keyOfTurn(db, team, turn)
+	case l.MadeBy != "":
+		key, err = actingKey(db, team, l.MadeBy)
+	default:
+		key, err = actingKey(db, team, l.KeyID)
+	}
+	if err == nil && key == "" {
+		err = ErrNoAgentKey
+	}
+	return key, err
+}
+
+// askedBox is the box a new turn of spec asks for with links l, and the one place
+// that is decided. The rule: a command runs in its caller's box, so a turn in the
+// box cannot step out of it by handing a command over; and so does an agent whose
+// box is asker. A caller is in the box when it is a turn that runs in it; the
+// person has none. A command asks for none only when the caller's key, the one it
+// acts with (spec.AgentKey), allows that too. Any other agent asks as it is saved.
+func askedBox(db rowReader, team string, spec Spec, l Links) (string, error) {
+	command := isCommand(spec)
+	if !command && spec.AgentBox != policy.BoxAsker {
+		return spec.AgentBox, nil
+	}
+	if turn := askerTurn(l); turn != "" {
+		var kind, raw string
+		err := db.QueryRow(`SELECT kind, spec FROM jobs WHERE team = ? AND turn = ?`, team, turn).Scan(&kind, &raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil // an asker no job holds: the box
+		}
+		if err != nil {
+			return "", fmt.Errorf("queue: read job: %w", err)
+		}
+		var asker Spec
+		if json.Unmarshal([]byte(raw), &asker) != nil || !NoBox(kind, asker) {
+			return "", nil
+		}
+	}
+	if !command {
 		return policy.BoxNone, nil
 	}
-	var kind, raw string
-	err := db.QueryRow(`SELECT kind, spec FROM jobs WHERE team = ? AND turn = ?`, team, turn).Scan(&kind, &raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil // an asker no job holds: the box
+	chain, err := chainOf(db, team, spec.AgentKey)
+	if err != nil && !errors.Is(err, ErrTreeRevoked) {
+		return "", err
 	}
-	if err != nil {
-		return "", fmt.Errorf("queue: read job: %w", err)
-	}
-	var spec Spec
-	if json.Unmarshal([]byte(raw), &spec) != nil || !NoBox(kind, spec) {
+	if !policy.Decide(chain, policy.BoxAsk()).Allow {
 		return "", nil
 	}
 	return policy.BoxNone, nil
@@ -76,8 +133,12 @@ func decideBox(j Job, chain []policy.Link) policy.Decision {
 // the box instead: that would hide the refusal. Its turn.ended is written from
 // the job, as every end no runner sent is (jobs.RecordTurnEnds).
 func refuseBox(tx *sql.Tx, a Attempt, j Job, d policy.Decision, now time.Time) error {
-	res, _ := json.Marshal(Result{Refused: "the agent asks to run with no box (box: none), and its key does not allow it: " + d.Rule +
-		". Change the key's policy, or take box: none off the agent", Status: 403})
+	why := "the agent asks to run with no box (box: " + policy.BoxNone + "), and its key does not allow it: " + d.Line() +
+		". Change the key's policy, or take the box setting off the agent"
+	if isCommand(j.Spec) {
+		why = "the command was asked for with no box, and the key it acts with, its caller's, no longer allows that: " + d.Line() + ". Send it again, and it runs in the box"
+	}
+	res, _ := json.Marshal(Result{Refused: why, Status: 403})
 	if _, err := tx.Exec(`UPDATE attempts SET state = ?, ended = ?, reason = ?, result = ? WHERE id = ?`,
 		Failed, nanos(now), ReasonNoBox, string(res), a.ID); err != nil {
 		return fmt.Errorf("queue: write attempt: %w", err)

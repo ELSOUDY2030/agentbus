@@ -21,7 +21,8 @@ type State struct {
 	// update folded into its merge.
 	Turns []AppliableTurn
 	// Unrecorded are copy turns whose work has no complete changeset yet:
-	// recording failed, or the turn started and never reported its changes.
+	// recording failed, or the turn started and never reported its changes, as
+	// a command a turn handed over never does.
 	// Their work still needs the copy: applying an earlier turn cannot
 	// settle it. A later full changeset or a successful discard resolves it.
 	Unrecorded []string
@@ -202,6 +203,11 @@ type Fold struct {
 	turns   []AppliableTurn
 	applied []string // the turns successful applies went up to
 	gone    map[string]bool
+	// running are the commands that started and are not known to have ended.
+	running []string
+	// holds is, for each turn that started, what was unrecorded then and had
+	// stopped writing: what the turn's record holds besides the turn itself.
+	holds map[string][]string
 }
 
 func (f *Fold) init() {
@@ -210,6 +216,7 @@ func (f *Fold) init() {
 		f.gone = map[string]bool{}
 		f.s.changed = map[string]bool{}
 		f.s.files = map[string]int{}
+		f.holds = map[string][]string{}
 		f.s.turnCheckpoint = map[string]string{}
 		f.s.mergeCheckpoint = map[string]string{}
 	}
@@ -217,15 +224,19 @@ func (f *Fold) init() {
 
 // Changed is a turn that ended with changeset (its copy from base, "" when it
 // could not be kept) at checkpoint. A turn without a changeset is not
-// appliable. A turn given again is the same turn. A kept changeset is the
-// whole copy from its base, so it includes earlier unrecorded work.
+// appliable. A turn given again is the same turn. It clears from Unrecorded only
+// what it is shown to hold: itself, and what was unrecorded when it started and
+// had stopped writing (Started). Everything else stays unrecorded.
 func (f *Fold) Changed(turn, changeset, checkpoint string) {
 	f.init()
 	f.Opened()
 	if changeset == "" || f.s.changed[turn] {
 		return
 	}
-	f.s.Unrecorded = nil
+	f.s.Unrecorded = slices.DeleteFunc(slices.Clone(f.s.Unrecorded), func(t string) bool { return t == turn || slices.Contains(f.holds[turn], t) })
+	if !slices.Contains(f.s.started, turn) {
+		f.s.started = append(f.s.started, turn) // a command of 0.7.5, which recorded its changes
+	}
 	f.turns = append(f.turns, AppliableTurn{Turn: turn, Changeset: changeset, Checkpoint: checkpoint})
 	f.s.turnCheckpoint[changeset] = checkpoint
 	f.s.changed[turn] = true
@@ -247,6 +258,22 @@ func (f *Fold) Started(turn string) {
 	if turn != "" && !slices.Contains(f.s.started, turn) {
 		f.s.started = append(f.s.started, turn)
 	}
+	f.holds[turn] = slices.DeleteFunc(slices.Clone(f.s.Unrecorded), func(t string) bool { return slices.Contains(f.running, t) })
+}
+
+// CommandStarted records a command a turn handed over starting in the copy. It
+// records nothing of what it writes, so that is unrecorded until a turn that
+// started after it ended (CommandEnded) has recorded the copy.
+func (f *Fold) CommandStarted(turn string) {
+	f.init()
+	f.Opened()
+	f.NotKept(turn)
+	f.running = append(f.running, turn)
+}
+
+// CommandEnded records that the command turn is known to have ended.
+func (f *Fold) CommandEnded(turn string) {
+	f.running = slices.DeleteFunc(slices.Clone(f.running), func(t string) bool { return t == turn })
 }
 
 // NotKept records work still in the copy but absent from any changeset. A
@@ -277,6 +304,9 @@ func (f *Fold) Closed(when time.Time) {
 // moves the folder. A successful one resolves what it was planned against
 // (against) and nothing else: an update recorded after the plan, by a turn
 // that ran meanwhile, stays in force with its markers and the paths it left.
+// A path an update left stays left too when the apply wrote that update's merge
+// itself: the merge has the path as the folder does, and the copy still holds what
+// was left there, which the next turn records.
 // A nil against is an apply recorded before 0.6.10, which resolved all.
 func (f *Fold) Applied(turn, to string, ok bool, against *Against) {
 	f.init()
@@ -303,7 +333,7 @@ func (f *Fold) Applied(turn, to string, ok bool, against *Against) {
 	f.markers(marked)
 	var left []LeftFile
 	for _, l := range f.s.Left {
-		if !slices.Contains(against.Left, l) {
+		if !slices.Contains(against.Left, l) || (l.Update != "" && l.Update == f.s.mergeCheckpoint[to]) {
 			left = append(left, l)
 		}
 	}
@@ -320,7 +350,7 @@ func (f *Fold) Discarded(when time.Time, dropped []string) {
 		f.gone[t] = true
 	}
 	f.s.Update, f.s.Left = nil, nil
-	f.s.Unrecorded = nil
+	f.s.Unrecorded, f.running, f.holds = nil, nil, map[string][]string{}
 	f.markers(nil)
 }
 

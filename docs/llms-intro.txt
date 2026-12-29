@@ -99,6 +99,16 @@ call_api POST /api/v0/sessions
 {"agent":"<the reviewer's id>","folder_ref":"<the same folder's ref>","reviews":"T","idempotency_key":"<new>"}
 ```
 
+## Automations
+
+An automation is a file of steps, each one call of one tool, that AgentBus runs. A call, a schedule or an
+event starts it. Find one with `GET /api/v0/automations?q=<text>`, which lists those your key may run, and
+read its inputs and steps at `/api/v0/automations/{name}`. Run it with `POST /api/v0/automations/{name}/runs`,
+or the tool `run_automation`: the answer names the run at once.
+
+Inside a turn: the result comes back to your session as a later turn. When your turn is a step of a run,
+you may stop that run (`POST /api/v0/automations/runs/{id}/stop`) if there is nothing to do.
+
 ## Notices
 
 What AgentBus itself adds to a turn has one first line, then a blank line, then the text:
@@ -120,13 +130,15 @@ can type such a line into a prompt too, so it proves nothing and gives no rights
 ## Long commands
 
 Inside a turn: hand a command that takes minutes, such as a test gate, to `run_command`, say so, and end
-your turn. It runs on the files as they are when you call, never with more than your turn may do, and
-without your token. Its result comes back as a notice. Nothing runs hidden in the background: when your
-turn ends, AgentBus stops the processes it started, a server under `&` or `nohup` too. So do not start one
-for later, or again each turn. One that must outlive your turn, such as a preview, is a `run_command` of its
-own, with `timeout_minutes` up to 240: it runs until it ends, is stopped or reaches that limit.
-In a session with no folder, a command runs in the scratch once your turn has ended, and the session's next
-turn waits for it: keep it short there.
+your turn. It runs where your turn works, on the same files, once your turn has ended: it sees what you
+write after the call too. It never gets more than your turn may do, and not your token. Its result comes
+back as a notice. Your session's next turns do not wait for it, and may edit the files under it: leave what
+a gate reads alone until it ends. Another command there waits.
+Nothing runs hidden in the background: when your turn ends, AgentBus stops the processes it started, a
+server under `&` or `nohup` too. So do not start one for later, or again each turn. One that must outlive
+your turn, such as a preview, is a `run_command` of its own, with `timeout_minutes` up to 240 (30 when
+absent): it runs until it ends, is stopped or reaches that limit.
+In a session with no folder, the session's next turn waits for a command: keep it short there.
 `/api/v0/turns/T/processes` lists what still runs.
 
 Inside a turn: you run in the box, a wall around your processes, unless your agent has `box` `none` and its

@@ -17,14 +17,17 @@ import (
 func TestForkGoesToTheSourcesRunner(t *testing.T) {
 	q, _ := open(t)
 	holder := capsRunner(t, q, nil, &Capabilities{Machine: conA, Wall: walls("copy").Wall})
-	src := makeJob(t, q, Spec{Harness: "claude", FolderRef: refX, Machine: conA, Isolate: true})
+	src := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA, Isolate: true})
 	if j := runJob(t, q, holder, Result{}); j.ID != src.ID {
 		t.Fatalf("ran %s, want the source's first turn", j.ID)
 	}
 	other := twinRunner(t, q, &Capabilities{Machine: conB, Wall: walls("copy").Wall})
-	fork := Spec{Harness: "claude", Isolate: true, Workspace: "ws_f000000000000001",
+	fork := Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Isolate: true, Workspace: "ws_f000000000000001",
 		Fork: &Fork{Workspace: ids.WorkspaceID(src.Session), Checkpoint: "base"}}
 	j := makeJob(t, q, fork)
+	if m, err := q.FixedMachines(DefaultTeam, []string{j.Turn}); err != nil || m[j.Turn] != conA {
+		t.Fatalf("the fork's turn waits for machine %q (%v), want its source's %s", m[j.Turn], err, conA)
+	}
 	if got := takes(t, q, other); got != "" {
 		t.Fatalf("a runner without the source's copy took %s", got)
 	}
@@ -36,6 +39,9 @@ func TestForkGoesToTheSourcesRunner(t *testing.T) {
 	orphan := fork
 	orphan.Workspace, orphan.Fork = "ws_f000000000000002", &Fork{Workspace: "ws_0000000000000000", Checkpoint: "base"}
 	o := makeJob(t, q, orphan)
+	if m, err := q.FixedMachines(DefaultTeam, []string{o.Turn}); err != nil || len(m) != 0 {
+		t.Fatalf("a turn any runner may take waits for %v (%v), want none", m, err)
+	}
 	if got := takes(t, q, other); got != o.ID {
 		t.Fatalf("with no source copy, %q was taken, want %s", got, o.ID)
 	}
@@ -57,12 +63,12 @@ func TestForkIsPutAwayWhenItsTurnEnds(t *testing.T) {
 	q.ReadPutAwayWith(func() bool { return true })
 	rn := capsRunner(t, q, nil, &Capabilities{Machine: conA, Wall: walls("copy").Wall})
 
-	srcJob := makeJob(t, q, Spec{Harness: "claude", FolderRef: refX, Machine: conA, Isolate: true})
+	srcJob := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA, Isolate: true})
 	runJob(t, q, rn, Result{Changeset: hexOf('1'), Checkpoint: "cp1"})
 	src := ids.WorkspaceID(srcJob.Session)
 	const forkWS = ids.WorkspaceID("ws_f000000000000003")
 	from := &Fork{Workspace: src, Checkpoint: "base"}
-	forkJob := makeJob(t, q, Spec{Harness: "claude", FolderRef: refX, Machine: conA, Isolate: true, Workspace: forkWS, Fork: from})
+	forkJob := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA, Isolate: true, Workspace: forkWS, Fork: from})
 	runJob(t, q, rn, Result{Changeset: hexOf('2'), Checkpoint: "cp2"})
 	if _, err := q.RegisterRecordOn(DefaultTeam, "turn.ended", Action{Queue: KindPutAway}, "builtin/put_away/turn.ended", 0); err != nil {
 		t.Fatal(err)

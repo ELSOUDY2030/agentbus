@@ -76,6 +76,9 @@ CREATE INDEX IF NOT EXISTS events_turn_workspace ON events((COALESCE(NULLIF(json
 -- An integration's calls, in order (LastIntegrationCall).
 CREATE INDEX IF NOT EXISTS events_integration ON events(json_extract(data, '$.integration'), seq)
 	WHERE kind = 'integration.completed';
+-- The runs of one automation, by its name, in order (LastRuns, RunPage).
+CREATE INDEX IF NOT EXISTS events_automation_run ON events(json_extract(data, '$.automation.name'), seq)
+	WHERE kind = 'automation.run.started';
 -- A session's events of one kind, and a turn's: the turn list counts a turn's
 -- calls and numbers its turns through them without reading an event's row.
 -- Each ends in its equality columns, so the seq (the rowid) that follows
@@ -119,6 +122,27 @@ CREATE TABLE IF NOT EXISTS call_turns (
 	session  TEXT NOT NULL,
 	turn     TEXT NOT NULL
 );
+-- The runs of automations with something left to do, by the seq of their start:
+-- those that have not ended, and those that have (ended) whose result has yet to
+-- reach the session that hears it (hears). An index over the events, written in
+-- the same step as they are (appendIn), so control reads what is left and never
+-- every run (OpenRuns, RunsToDeliver). The events are the truth: without its
+-- mark in meta it is made of them again.
+CREATE TABLE IF NOT EXISTS left_runs (
+	seq   INTEGER PRIMARY KEY,
+	run   TEXT NOT NULL UNIQUE,
+	hears INTEGER NOT NULL,
+	ended INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS left_runs_ended ON left_runs(ended, seq);
+-- Of the open runs of left_runs, by the seq of their start: what each is below,
+-- its automation and every run it carries. Kept and made again with left_runs.
+CREATE TABLE IF NOT EXISTS runs_below (
+	above TEXT NOT NULL,
+	seq   INTEGER NOT NULL,
+	PRIMARY KEY (above, seq)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS runs_below_seq ON runs_below(seq);
 -- folder_grants was retired with the file routes (his call, 2026-11-25). A
 -- record made before keeps its table; nothing reads or writes it.
 -- The owner of this record: one row, made once. Every event names it (owner).
@@ -399,6 +423,16 @@ func (s *Store) init() error {
 		return fmt.Errorf("store: keep plan readings: %w", err)
 	}
 	step("plan_readings")
+	var kept int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM meta WHERE key = 'left_runs' AND value = '` + indexRunsMark + `'`).Scan(&kept); err != nil {
+		return fmt.Errorf("store: index runs: %w", err)
+	}
+	if kept == 0 {
+		if _, err := tx.Exec(indexRunsSQL); err != nil {
+			return fmt.Errorf("store: index runs: %w", err)
+		}
+	}
+	step("left_runs")
 	// The next seq follows the highest the record holds, or the floor a
 	// rewrite kept when it left out the newest events (store/compact.go,
 	// seqFloorKey), so a seq is never handed out twice.
@@ -537,10 +571,11 @@ func (s *Store) appendLocked(e event.Event) (out event.Event, stored bool, err e
 	if s.closed {
 		return e, false, ErrClosed
 	}
-	if !claims(e) {
+	if !claims(e) && !indexed(e) {
 		out, stored, err = s.appendIn(s.w, e)
 	} else {
-		// A call's claim and its event are one transaction.
+		// A call's claim and its event are one transaction, and so are a
+		// run's event and its place in left_runs.
 		tx, terr := s.w.Begin()
 		if terr != nil {
 			return e, false, fmt.Errorf("store: write %s: %w", e.Kind, terr)
@@ -691,6 +726,11 @@ func (s *Store) appendIn(x execer, e event.Event) (out event.Event, stored bool,
 	} else if n == 0 {
 		e.Seq = 0
 		return e, false, nil
+	}
+	if indexed(e) {
+		if err := indexRun(x, e); err != nil {
+			return e, false, err
+		}
 	}
 	s.last = e.Seq
 	return e, true, nil

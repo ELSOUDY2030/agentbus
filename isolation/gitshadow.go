@@ -421,6 +421,11 @@ func (s *Space) gitCheckpoint(ctx context.Context, name string) (Checkpoint, err
 	// two concurrent checkpoints cannot both find a name absent and race.
 	unlock := lock(s)
 	defer unlock()
+	return s.gitCheckpointLocked(ctx, name)
+}
+
+// gitCheckpointLocked is gitCheckpoint with lock(s) held and a name git takes.
+func (s *Space) gitCheckpointLocked(ctx context.Context, name string) (Checkpoint, error) {
 	list, err := s.shadowCheckpoints(ctx)
 	if err != nil {
 		return Checkpoint{}, err
@@ -988,28 +993,11 @@ func (s *Space) gitDiff(ctx context.Context, from, to string) (workspace.Changes
 	return c, nil
 }
 
-// restoreShadow rolls back an update in place. Discard instead prepares
-// replacement files and metadata before changing either (discardShadow).
-func (s *Space) restoreShadow(ctx context.Context, name string) error {
-	unlock := lock(s)
-	defer unlock()
-	list, err := s.shadowCheckpoints(ctx)
-	if err != nil {
-		return err
-	}
-	if _, ok := findCheckpoint(list, name); !ok {
-		// Only an active checkpoint (reachable from HEAD) can be a target; a
-		// discarded one whose ref lingered must not resurrect its commit.
-		return ErrNoCheckpoint
-	}
-	return s.resetTo(ctx, name)
-}
-
 // resetTo resets the copy's work tree to the checkpoint name and prunes the
 // checkpoints no longer reachable from it. The caller holds lock(s) and has
 // checked name is a valid target. Dirs made read-only by a turn are made
-// writable first, then a hard reset, then a clean. Discard and update
-// rollback both use this path.
+// writable first, then a hard reset, then a clean. A discard runs it on its
+// replacement (discard.go).
 func (s *Space) resetTo(ctx context.Context, name string) (err error) {
 	if err := makeTreeWritable(s.Dir); err != nil {
 		return err

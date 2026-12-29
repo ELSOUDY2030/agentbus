@@ -420,7 +420,7 @@ func TestShadowNestedReadOnlyBuildDirRestores(t *testing.T) {
 // A restrictive mode survives a discard and an unrelated later turn: the mode
 // record is re-applied on the copy after a reset, and a changeset reads the
 // recorded mode, so an unrelated turn's apply never widens a 0600 secret.
-// Reverting the re-apply in restoreShadow leaves 0644 on disk and in t3.
+// Reverting the re-apply in resetTo leaves 0644 on disk and in t3.
 func TestShadowModeSurvivesDiscard(t *testing.T) {
 	src := t.TempDir()
 	fixture(t, src, map[string]string{"a.txt": "a1"})

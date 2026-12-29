@@ -464,6 +464,11 @@ func addColumns(db *sql.DB) error {
 		{"ons", "made_due", "INTEGER"},
 		{"ons", "off_due", "INTEGER"},
 		{"ons", "off_why", "TEXT"},
+		// 0.7.6: a timer (timer.go).
+		{"ons", "timer", "TEXT"},
+		{"ons", "due", "INTEGER"},
+		{"ons", "skipped", "TEXT"},
+		{"ons", "skip_due", "INTEGER"},
 		// 0.7.2: the machines' facts the record does not hold yet (due.go,
 		// gone.go): a request to join and its end, and a runner gone, when
 		// control found it so (gone, cleared when it asks again; went keeps
@@ -590,8 +595,18 @@ func addColumns(db *sql.DB) error {
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS ons_watched ON ons(team, (` + watchedSession + `)) WHERE subject = '' AND off IS NULL`); err != nil {
 		return fmt.Errorf("queue: index ons by watched session: %w", err)
 	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS notes_held ON notes(team, job) WHERE claimed IS NOT NULL AND delivered IS NULL`); err != nil {
+		return fmt.Errorf("queue: index the notes that are held: %w", err)
+	}
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS ons_held ON ons(team, created) WHERE held IS NOT NULL AND off IS NULL`); err != nil {
 		return fmt.Errorf("queue: index ons holding a result: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS ons_timers ON ons(team, due) WHERE due IS NOT NULL AND off IS NULL`); err != nil {
+		return fmt.Errorf("queue: index timers: %w", err)
+	}
+	// The ons of an automation, those that ended too (AutomationOns).
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS ons_automation ON ons(team, json_extract(action, '$.automation')) WHERE action IS NOT NULL`); err != nil {
+		return fmt.Errorf("queue: index ons by automation: %w", err)
 	}
 	// The live ons that deliver into a session, by that session: a held
 	// result's check (waits) walks the session's asked work through them.

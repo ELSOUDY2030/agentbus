@@ -208,7 +208,7 @@ func TestXProcProcessSweep(t *testing.T) {
 	x := &xproc{t: t, bin: agentbusBinary(t), serverHome: t.TempDir()}
 	loginFake(t)
 	addr := x.spawn(t, "server", []string{"server", "-listen", "127.0.0.1:0", "-replay=false"},
-		append(ownEnv(t).Environ(), "AGENTBUS_HOME="+x.serverHome), reListening)
+		append(ownEnv(t).Environ(), usedHome(t, x.serverHome)), reListening)
 	x.base, x.tok = "http://"+addr, readToken(t, x.serverHome)
 	x.setAgentEnv("ABTEST_FAKE_DETACH="+pids,
 		`ABTEST_FAKE_STDOUT={"type":"result","session_id":"sweep","result":"done"}`)

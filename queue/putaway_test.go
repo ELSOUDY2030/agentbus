@@ -46,7 +46,7 @@ func newPutAwayRig(t *testing.T, res Result) *putAwayRig {
 	r := &putAwayRig{q: q, c: c, st: st}
 	q.ReadPutAwayWith(func() bool { return !r.off })
 	r.rn = capsRunner(t, q, nil, &Capabilities{Wall: testWall(), Machine: conA})
-	first := makeJob(t, q, Spec{Harness: "claude", FolderRef: refX, Machine: conA, Isolate: true})
+	first := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA, Isolate: true})
 	runJob(t, q, r.rn, res)
 	r.ws = ids.WorkspaceID(first.Session)
 	if r.on, err = q.RegisterRecordOn(DefaultTeam, "workspace.discarded", Action{Queue: KindPutAway}, "builtin/put_away/workspace.discarded", 0); err != nil {
@@ -192,7 +192,7 @@ func TestUseSinceKeepsTheCopy(t *testing.T) {
 	r := newPutAwayRig(t, Result{})
 	p := r.settle(t)
 	r.c.add(time.Minute)
-	turn := makeJob(t, r.q, Spec{Harness: "claude", Session: ids.SessionID(r.ws)})
+	turn := makeJob(t, r.q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(r.ws)})
 	if j := runJob(t, r.q, r.rn, Result{}); j.ID != turn.ID {
 		t.Fatalf("ran %s (%s), want the turn sent meanwhile", j.ID, j.Kind)
 	}
@@ -208,7 +208,7 @@ func TestWaitingWorkKeepsTheCopy(t *testing.T) {
 	r := newPutAwayRig(t, Result{})
 	p := r.settle(t)
 	r.c.add(quiet)
-	turn := makeJob(t, r.q, Spec{Harness: "claude", Session: ids.SessionID(r.ws)})
+	turn := makeJob(t, r.q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(r.ws)})
 	if j, _ := take(t, r.q, r.rn); j.ID != turn.ID {
 		t.Fatalf("took %s (%s), want the waiting turn", j.ID, j.Kind)
 	}
@@ -369,7 +369,7 @@ func TestAWaitingForkKeepsItsSource(t *testing.T) {
 	r := newPutAwayRig(t, Result{})
 	p := r.settle(t)
 	r.c.add(quiet)
-	makeJob(t, r.q, Spec{Workspace: "ws_0123456789abcdef", Harness: "claude", FolderRef: refX, Machine: conA, Isolate: true,
+	makeJob(t, r.q, Spec{Workspace: "ws_0123456789abcdef", Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA, Isolate: true,
 		Fork: &Fork{Workspace: r.ws, Checkpoint: "base"}})
 	take(t, r.q, r.rn)
 	kept(t, r.q, p.ID, KeptBusy)

@@ -96,7 +96,8 @@ and every review checks against it. The rules below say how they apply to this c
   to control's relay are no sign-in: `X-Agentbus-Exchange` is read only as an exchange id's shape,
   `X-Agentbus-Edited` only as words of a fixed list and counts under such words
   (`gateway.EditedOf`, `gateway.ChangedOf`), and `X-Agentbus-Line`
-  only as its one word (`gateway.OffLineOf`). A vendor gets none of them. The gateway also reads
+  only as its one word (`gateway.OffLineOf`). A vendor gets none of them. `X-Agentbus-Reply` on a
+  reply says control itself wrote it, and is read only as its one word. The gateway also reads
   whether a request's `anthropic-beta` header names the inline-tools beta and the per-turn-control
   one (`gateway.Betas`), and only those two yes or no leave the gateway, to own replay.
 - **Error text is fixed wording.** Never pass Go's own error message on: it can quote a header. A
@@ -157,8 +158,8 @@ and every review checks against it. The rules below say how they apply to this c
   `settings.Files` keeps settings as files for tests only; no service reads it.
 - **An agent and its key are one write.** The saved agents are in `jobs.db`, beside the keys
   (`queue/agents.go`), and the schema refuses an agent with no key of its own. A turn acts with
-  one key, its agent's. The key that asked is checked once, when the ask is made, and is a name in
-  the record after that.
+  one key, its agent's. What the asking key may ask is checked once, when the ask is made; the
+  work then belongs to it too, and sends and starts nothing more once it has ended.
 - **A live run beats a fixture.** Vendors change their wire formats. Check a change against a real
   agent when it touches an adapter or the gateway.
 - **The principles apply as written** in `DESIGN_PRINCIPLES.md`: no custom rulings in core (#9),

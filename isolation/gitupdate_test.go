@@ -1,11 +1,18 @@
 package isolation
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -170,53 +177,6 @@ func TestUpdateKeepsFolderOnlyModeChange(t *testing.T) {
 	}
 	if fi.Mode().Perm() != 0o644 {
 		t.Fatalf("keep.txt mode after update = %o, want 0644 (the folder's change kept, not reverted to 0600)", fi.Mode().Perm())
-	}
-}
-
-// Regression (Codex P1.3): a clean update reports the pre-update head, and
-// restoring to it undoes the merge, so a caller whose publish fails can leave the
-// copy matching control's unchanged view.
-func TestUpdatePriorHeadUndoesTheMerge(t *testing.T) {
-	src := t.TempDir()
-	fixture(t, src, map[string]string{"a.txt": "one\n"})
-	b, s := open(t, Copy, src)
-	if !s.hasShadow() {
-		t.Skip("the copy made no shadow repo on this disk")
-	}
-	fixture(t, s.Dir, map[string]string{"a.txt": "one\nwork\n", "ours.txt": "mine\n"})
-	if _, err := b.Checkpoint(s, "t1"); err != nil {
-		t.Fatal(err)
-	}
-	fixture(t, src, map[string]string{"theirs.txt": "yours\n"})
-	res, err := b.UpdateFrom(s, "", at(src), false)
-	if err != nil || !res.Clean {
-		t.Fatalf("update: clean=%v err=%v", res.Clean, err)
-	}
-	if res.PriorHead != "t1" {
-		t.Fatalf("prior head = %q, want t1", res.PriorHead)
-	}
-	// The merge brought theirs.txt into the copy.
-	if _, err := os.Stat(filepath.Join(s.Dir, "theirs.txt")); err != nil {
-		t.Fatal("the merge did not bring theirs.txt into the copy")
-	}
-	// Undo: restore to the pre-update head drops the merge, keeps the session's work.
-	// Rollback is not staged Discard: a merge that control cannot record must
-	// still be undone when an unreadable new file cannot be backed up.
-	fixture(t, s.Dir, map[string]string{"unrecorded-merge.tmp": "temporary merge work"})
-	if err := os.Chmod(filepath.Join(s.Dir, "unrecorded-merge.tmp"), 0); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.RollbackUpdate(s, res.PriorHead); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(s.Dir, "unrecorded-merge.tmp")); !os.IsNotExist(err) {
-		t.Fatal("rollback did not clean the temporary merge work")
-	}
-	if _, err := os.Stat(filepath.Join(s.Dir, "theirs.txt")); !os.IsNotExist(err) {
-		t.Fatal("restoring the prior head did not undo the merge (theirs.txt remains)")
-	}
-	if read(t, filepath.Join(s.Dir, "ours.txt")) != "mine\n" || read(t, filepath.Join(s.Dir, "a.txt")) != "one\nwork\n" {
-		t.Fatal("restoring the prior head disturbed the session's own work")
 	}
 }
 
@@ -411,4 +371,390 @@ func TestRegularMode(t *testing.T) {
 // at finds every folder reference at path: a copy of one folder.
 func at(path string) FolderPaths {
 	return func(string) (string, bool) { return path, true }
+}
+
+// An update writes over the copy's files, so it saves the copy as it stands
+// first: work no checkpoint holds stays, a command's after a turn and a lost
+// turn's before any, and it is in what the next turn's end tells. A discard back
+// to the save keeps it too. An update of a running turn is the same (inturn_test.go).
+func TestUpdateKeepsWorkNoTurnRecorded(t *testing.T) {
+	for name, turn := range map[string]bool{"a command's": true, "a lost first turn's": false} {
+		for _, undo := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, undone %v", name, undo), func(t *testing.T) {
+				src := t.TempDir()
+				fixture(t, src, map[string]string{"person.txt": "p0\n", "a.txt": "a\n"})
+				b, s := open(t, Copy, src)
+				if !s.hasShadow() {
+					t.Skip("the copy made no shadow repo on this disk")
+				}
+				from := Base
+				if turn {
+					fixture(t, s.Dir, map[string]string{"a.txt": "turn\n"})
+					c, err := b.Checkpoint(s, "t1")
+					if err != nil {
+						t.Fatal(err)
+					}
+					from = c.Name
+				}
+				work := map[string]string{"a.txt": "since\n", "new.txt": "new\n"}
+				fixture(t, s.Dir, work)
+				fixture(t, src, map[string]string{"person.txt": "p1\n"})
+				res, err := b.UpdateFrom(s, "", at(src), false)
+				if err != nil || !res.Clean {
+					t.Fatalf("update: %+v %v", res, err)
+				}
+				wantFiles(t, s.Dir, map[string]string{"person.txt": "p1\n"})
+				if undo {
+					if err := b.RestoreTo(s, res.Ours); err != nil {
+						t.Fatal(err)
+					}
+					wantFiles(t, s.Dir, map[string]string{"person.txt": "p0\n"})
+				}
+				wantFiles(t, s.Dir, work)
+				end, err := b.Checkpoint(s, "t2")
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := []string{"a.txt", "new.txt", "person.txt"}
+				if undo {
+					want = want[:2]
+				}
+				if got := diffNames(t, b, s, from, end.Name); !reflect.DeepEqual(got, want) {
+					t.Errorf("the next turn's end tells of %v, want %v", got, want)
+				}
+			})
+		}
+	}
+}
+
+// A copy that cannot be saved is not updated, and nothing in it changes.
+func TestUpdateThatCannotSaveChangesNothing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	src := t.TempDir()
+	fixture(t, src, map[string]string{"person.txt": "p0\n"})
+	b, s := open(t, Copy, src)
+	if !s.hasShadow() {
+		t.Skip("the copy made no shadow repo on this disk")
+	}
+	fixture(t, s.Dir, map[string]string{"new.txt": "new\n", "locked/f.txt": "f\n"})
+	locked := filepath.Join(s.Dir, "locked")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	before, err := b.Checkpoints(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, src, map[string]string{"person.txt": "p1\n"})
+	if res, err := b.UpdateFrom(s, "", at(src), false); err == nil {
+		t.Fatalf("it updated a copy it could not save: %+v", res)
+	}
+	if err := os.Chmod(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantFiles(t, s.Dir, map[string]string{"person.txt": "p0\n", "new.txt": "new\n", "locked/f.txt": "f\n"})
+	if after, err := b.Checkpoints(s); err != nil || !reflect.DeepEqual(after, before) {
+		t.Errorf("checkpoints %v, want %v (%v)", after, before, err)
+	}
+}
+
+// Every point an update can stop at, from the save to its last record, for a
+// clean merge and one with a conflict. Then the update again, with the folder as
+// it was or changed once more, or a discard to the save instead. The copy ends
+// as if nothing had stopped, what each merge left for a look is in the copy's
+// records, and theirs to merged, what an apply writes, is the session's work.
+func TestUpdateStoppedAnywhere(t *testing.T) {
+	type stopped struct{}
+	stop := errors.New("stopped")
+	t.Cleanup(func() { testStopWrite, testBeforeSwap, testAfterMove, testAfterEnclosingRead = nil, nil, nil, nil })
+	work := map[string]string{"a.txt": "OURS\nline2\nline3\n", "mine.txt": "mine\n"}
+	files := func(s *Space) string {
+		var out []string
+		filepath.WalkDir(s.Dir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				fi, _ := d.Info()
+				rel, _ := filepath.Rel(s.Dir, p)
+				out = append(out, fmt.Sprintf("%s %s %q", rel, fi.Mode(), read(t, p)))
+			}
+			return nil
+		})
+		return strings.Join(out, "\n")
+	}
+	for _, conflict := range []bool{false, true} {
+		folder := map[string]string{"a.txt": "line1\nline2\nFOLDER\n", "new.txt": "new\n"}
+		var marked []string
+		if conflict {
+			folder["a.txt"], marked = "FOLDER\nline2\nline3\n", []string{"a.txt"}
+		}
+		// run does one update that stops at point at, then ends it by how. The
+		// number of points is known once a run meets none. at 0 stops nowhere.
+		run := func(stopAt int, how string) (after string, met bool) {
+			src := t.TempDir()
+			fixture(t, src, map[string]string{"a.txt": "line1\nline2\nline3\n", "gone.txt": "g\n", "mode.txt": "m\n"})
+			b, s := open(t, Copy, src)
+			if !s.hasShadow() {
+				t.Skip("the copy made no shadow repo on this disk")
+			}
+			fixture(t, s.Dir, map[string]string{"a.txt": work["a.txt"]})
+			if _, err := b.Checkpoint(s, "t1"); err != nil {
+				t.Fatal(err)
+			}
+			fixture(t, s.Dir, work) // mine.txt is in no checkpoint
+			before := files(s)
+			fixture(t, src, folder)
+			if err := errors.Join(os.Remove(filepath.Join(src, "gone.txt")), os.Chmod(filepath.Join(src, "mode.txt"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			point := func(string) error {
+				if n++; n == stopAt {
+					met = true
+					return stop
+				}
+				return nil
+			}
+			testStopWrite, testBeforeSwap, testAfterMove = point, point, point
+			testAfterEnclosingRead = func() { // saved, not merged yet
+				if point("") != nil {
+					panic(stopped{})
+				}
+			}
+			var res UpdateResult
+			func() {
+				defer func() {
+					if r := recover(); r != nil && r != any(stopped{}) {
+						panic(r)
+					}
+				}()
+				var err error
+				if res, err = b.UpdateFrom(s, "", at(src), true); (err == nil) != !met || met && !errors.Is(err, stop) {
+					t.Fatalf("stopped at %d: %+v %v", stopAt, res, err)
+				}
+			}()
+			testStopWrite, testBeforeSwap, testAfterMove, testAfterEnclosingRead = nil, nil, nil, nil
+			if stopAt > n+1 {
+				return "", false
+			}
+			if stopAt == n+1 { // all is written, and the record does not say so yet
+				u := func() Update {
+					us, err := UpdatesBetween(s, "t1", "")
+					if err != nil || len(us) != 1 {
+						t.Fatalf("records: %+v %v", us, err)
+					}
+					return us[0]
+				}()
+				u.Written = false
+				line, err := s.saveUpdate(t.Context(), u)
+				if err == nil {
+					err = s.shadowGitStdin(t.Context(), line, "update-ref", "--stdin")
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				met = true
+			}
+			name := fmt.Sprintf("conflict %v, stop %d, then %s", conflict, stopAt, how)
+			if how == "discard" {
+				list, err := b.Checkpoints(s)
+				if err != nil {
+					t.Fatal(err)
+				}
+				i := slices.IndexFunc(list, func(c Checkpoint) bool { return strings.HasSuffix(c.Name, ".ours") })
+				if err := b.RestoreTo(s, list[i].Name); err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				if us, err := FinishUpdates(s); err != nil || len(us) != 0 || files(s) != before {
+					t.Errorf("%s: finished %+v (%v), the copy holds\n%s\nwant\n%s", name, us, err, files(s), before)
+				}
+				return "", met
+			}
+			if how == "changed" {
+				fixture(t, src, map[string]string{"new.txt": "newer\n", "later.txt": "later\n"})
+			}
+			if res, err := b.UpdateFrom(s, "", at(src), true); err != nil || !res.Clean {
+				t.Fatalf("%s: %+v %v", name, res, err)
+			}
+			us, err := UpdatesBetween(s, "t1", "")
+			if err != nil || len(us) == 0 {
+				t.Fatalf("%s: records %+v %v", name, us, err)
+			}
+			var look []string
+			for _, u := range us {
+				look = sortedUnion(look, u.Unresolved)
+				if !u.Written || len(u.Left) != 0 || len(u.Kept) != 0 {
+					t.Errorf("%s: %+v, want it written and nothing left", name, u)
+				}
+			}
+			if !slices.Equal(look, marked) {
+				t.Errorf("%s: for a look %v, want %v", name, look, marked)
+			}
+			last := us[len(us)-1]
+			if got := diffNames(t, b, s, last.Theirs, last.Merged); !slices.Equal(got, []string{"a.txt", "mine.txt"}) {
+				t.Errorf("%s: an apply would write %v, want the session's files alone", name, got)
+			}
+			return files(s), met
+		}
+		ends := []string{"changed"} // a clean merge's points are a part of the other's
+		if conflict {
+			ends = []string{"again", "changed", "discard"}
+		}
+		for _, how := range ends {
+			want, _ := run(0, how)
+			points := 0
+			for stopAt := 1; ; stopAt++ {
+				got, met := run(stopAt, how)
+				if !met {
+					break
+				}
+				points++
+				if got != want {
+					t.Errorf("conflict %v, stop %d, then %s: the copy holds\n%s\nwant\n%s", conflict, stopAt, how, got, want)
+				}
+			}
+			if points < 10 {
+				t.Errorf("it stopped at %d points, want every one", points)
+			}
+		}
+	}
+}
+
+// What an update between turns met with the reset it used to be, met by the one
+// write: a folder a turn made read-only is written, an ignored file in the way
+// is kept and named, one the folder tracks though ignored stays tracked, and a
+// disk with no swap is served.
+func TestUpdateBetweenTurnsWrites(t *testing.T) {
+	for _, swaps := range []bool{true, false} {
+		t.Run(fmt.Sprintf("swap %v", swaps), func(t *testing.T) {
+			if !swaps {
+				swapRename = func(*os.File, string, *os.File, string) error { return syscall.ENOTSUP }
+				t.Cleanup(func() { swapRename = renameSwap })
+			}
+			src := t.TempDir()
+			fixture(t, src, map[string]string{".gitignore": "*.log\n", "ro/a.txt": "a\n", "ro/gone.txt": "g\n", "b.txt": "b\n", "was.log": "x\n"})
+			gitDo(t, src, "init", "-q")
+			gitDo(t, src, "add", "-f", ".")
+			b, s := open(t, Copy, src)
+			if !s.hasShadow() {
+				t.Skip("the copy made no shadow repo on this disk")
+			}
+			fixture(t, s.Dir, map[string]string{"run.log": "the session's log\n", "mine.txt": "mine\n"})
+			if err := os.Chmod(filepath.Join(s.Dir, "ro"), 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(filepath.Join(s.Dir, "ro"), 0o755) })
+			fixture(t, src, map[string]string{"ro/a.txt": "a2\n", "b.txt": "b2\n", "run.log": "the folder's\n", "new.log": "tracked\n"})
+			gitDo(t, src, "add", "-f", "run.log", "new.log")
+			if err := os.Remove(filepath.Join(src, "ro", "gone.txt")); err != nil {
+				t.Fatal(err)
+			}
+			res, err := b.UpdateFrom(s, "", at(src), true)
+			if err != nil || !slices.Equal(res.Left, []string{"run.log"}) {
+				t.Fatalf("update: %+v %v, want run.log left", res, err)
+			}
+			wantFiles(t, s.Dir, map[string]string{"ro/a.txt": "a2\n", "b.txt": "b2\n", "new.log": "tracked\n", "was.log": "x\n"})
+			if _, err := os.Lstat(filepath.Join(s.Dir, "ro", "gone.txt")); !os.IsNotExist(err) {
+				t.Errorf("a file the folder removed is still there: %v", err)
+			}
+			if got := read(t, filepath.Join(s.Dir, "run.log")); !strings.Contains(got, "the session's log") {
+				t.Errorf("run.log holds %q: the session's was dropped", got)
+			}
+			end, err := b.Checkpoint(s, "t2")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := diffNames(t, b, s, res.Theirs, end.Name); !slices.Equal(got, []string{"mine.txt", "run.log"}) {
+				t.Errorf("the next turn's work over the folder: %v, want mine.txt, and run.log, which an apply refuses", got)
+			}
+		})
+	}
+}
+
+// A file the copy leaves out, which the folder no longer ignores (Codex's review,
+// 2026-12-28): the update leaves it and names it with what it holds, in a turn
+// and between turns, at the top and in a folder it had left out whole, whether the
+// copy's folder is a repo or sits inside one. A file the turn made, and one still
+// ignored, are not named. A stopped write tells the same once it is finished.
+func TestUpdateNamesWhatTheFolderNoLongerIgnores(t *testing.T) {
+	for _, above := range []bool{false, true} {
+		for _, inTurn := range []bool{false, true} {
+			t.Run(fmt.Sprintf("above %v, in a turn %v", above, inTurn), func(t *testing.T) {
+				repo := t.TempDir()
+				src, rules := repo, ".gitignore"
+				if above {
+					src = filepath.Join(repo, "pkg")
+				}
+				fixture(t, src, map[string]string{"a.txt": "a\n"})
+				fixture(t, repo, map[string]string{rules: "*.log\ngen/\nkeep.me\n"})
+				gitDo(t, repo, "init", "-q")
+				gitDo(t, repo, "add", ".")
+				b, s := open(t, Copy, src)
+				if !s.hasShadow() {
+					t.Skip("the copy made no shadow repo on this disk")
+				}
+				fixture(t, s.Dir, map[string]string{"cache.log": "made\n", "gen/x/y.o": "y\n", "keep.me": "k\n", "mine.txt": "mine\n"})
+				fixture(t, repo, map[string]string{rules: "keep.me\n"})
+				gitDo(t, repo, "add", ".")
+				stopWrite(t, func(p string) error { return errors.New("stopped") })
+				// Made by the turn's own process once the copy is saved.
+				testAfterEnclosingRead = func() { fixture(t, s.Dir, map[string]string{"late.txt": "late\n"}) }
+				t.Cleanup(func() { testAfterEnclosingRead = nil })
+				update := func() (UpdateResult, error) {
+					if inTurn {
+						return b.UpdateInTurn(s, "", at(src))
+					}
+					return b.UpdateFrom(s, "", at(src), true)
+				}
+				if _, err := update(); err == nil {
+					t.Fatal("the stopped write answered no error")
+				}
+				testStopWrite = nil
+				if _, err := update(); err != nil {
+					t.Fatal(err)
+				}
+				us, err := UpdatesBetween(s, Base, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := []string{"cache.log", "gen/x/y.o"}
+				u := us[0]
+				if len(us) != 2 || !slices.Equal(u.Left, want) || !slices.Equal(u.Unresolved, want) || u.LeftAs["cache.log"] != sha("made\n") || len(us[1].Left) != 0 {
+					t.Fatalf("records %+v, want the first to leave %v", us, want)
+				}
+				wantFiles(t, s.Dir, map[string]string{"cache.log": "made\n", "gen/x/y.o": "y\n"})
+			})
+		}
+	}
+}
+
+// More of them than can be named: the update is refused and nothing changes.
+func TestUpdateRefusesTooManyNoLongerIgnored(t *testing.T) {
+	src := t.TempDir()
+	fixture(t, src, map[string]string{".gitignore": "web/node_modules/\n", "a.txt": "a\n"})
+	gitDo(t, src, "init", "-q")
+	b, s := open(t, Copy, src)
+	if !s.hasShadow() {
+		t.Skip("the copy made no shadow repo on this disk")
+	}
+	many := map[string]string{}
+	for i := range maxTaken + 1 {
+		many[fmt.Sprintf("web/node_modules/m%03d/i.js", i)] = "x\n"
+	}
+	fixture(t, s.Dir, many)
+	fixture(t, src, map[string]string{".gitignore": "\n", "a.txt": "a2\n"})
+	_, err := b.UpdateFrom(s, "", at(src), true)
+	if !errors.Is(err, ErrTooManyTaken) || !strings.Contains(err.Error(), fmt.Sprintf("%d files", maxTaken+1)) || !strings.Contains(err.Error(), "web/node_modules/m000/i.js") {
+		t.Fatalf("update: %v, want it refused, naming how many and one", err)
+	}
+	wantFiles(t, s.Dir, map[string]string{"a.txt": "a\n", ".gitignore": "web/node_modules/\n"})
+	if us, err := UpdatesBetween(s, Base, ""); err != nil || len(us) != 0 {
+		t.Fatalf("records %+v %v, want none", us, err)
+	}
+}
+
+func sha(content string) string {
+	h := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(h[:])
 }

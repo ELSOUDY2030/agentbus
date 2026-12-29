@@ -238,7 +238,7 @@ func forbiddenSites(t *testing.T) map[string]string {
 // The three limits an agent's refusals may come from (O2.3), and what is no
 // agent's limit at all: a refusal every caller gets.
 const (
-	limWhere   = "1: where its edits land, and its branch"
+	limWhere   = "1: where its edits land, and its key's sessions"
 	limBrake   = "2: the owner's brakes"
 	limOwn     = "3: never its own brakes"
 	limNoAgent = "not an agent's limit"
@@ -268,9 +268,11 @@ var agentRefusals = map[string]string{
 	`API.updateKey: "only the key itself, or a key above it, changes its policy"`: limOwn,
 	`API.updateKey: "only the root key changes its own policy"`:                   limOwn,
 	// Asking and its results.
-	`API.askChecks: msg`:               limPass,
-	`API.askChecks: turnBranchRefused`: limWhere, // the tree rule: its own branch only
-	`API.firstTurn: turnBranchRefused`: limWhere, // the tree rule, on the session it opens
+	`API.askChecks: msg`:                           limPass,
+	`API.askChecks: turnSendRefused`:               limWhere, // its own session, and its key's
+	`API.firstTurn: turnSendRefused`:               limWhere, // the same, on the session it opens
+	`API.checkTimerTurn: turnSendRefused`:          limWhere, // the same, on a timer a turn makes
+	`API.timerCaller: "the timer's key has ended"`: limBrake,
 	// A copy's promise: no turn it asks for in scratch goes without the box.
 	`API.mayAskUnboxed: turnUnboxedRefused`: limWhere,
 	// A push through an integration that the edge refuses: a ref other than
@@ -279,7 +281,7 @@ var agentRefusals = map[string]string{
 	`API.integrationHTTP: refused.Why`: limBrake,
 	// The owner ended a key the work needs: the agent's, or one above it.
 	`API.turnAgent: why.Error()`: limBrake,
-	`API.writeKeyEnded: why + ", so nothing new is started or made with it or below it"`: limBrake,
+	`API.writeKeyEnded: a.endedWhy(callerOf(r), err) + ", so nothing new is started or made with it or below it"`: limBrake,
 	// Sessions and workspaces.
 	// An archive removes files: the person's own hand only
 	// (his call, 2026-12-22, DESIGN_session_lifecycle).
@@ -297,8 +299,7 @@ var agentRefusals = map[string]string{
 	`API.homeFiles: homeRefused`:                  limWhere,
 	`API.startMachineAction: agentPathRefused`:    limWhere, // a machine acts only for a reach of the whole machine
 	`API.foldersOf: agentNoWorkspace`:             limWhere,
-	`API.workspaceAuthority: fromOutsideReach`:    limWhere,   // an asked workspace made from a copy it may not read
-	`API.createForkWorkspace: fromNowTurns`:       limNoAgent, // the main token has no turn whose copy to record
+	`API.workspaceAuthority: fromOutsideReach`:    limWhere, // an asked workspace made from a copy it may not read
 	// A shell turn (run_command): what POST /api/v0/commands held a command to.
 	`API.shellTurn: commandLimitUnknown`: limWhere,
 	`API.shellTurn: commandNoStart`:      limWhere,

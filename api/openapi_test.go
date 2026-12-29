@@ -530,9 +530,11 @@ func TestOneEndpointStartsEveryTurn(t *testing.T) {
 	// what work cost, which starts no turn. 106 without GET and PUT
 	// /api/v0/settings/instructions (0.7.4), whose setting is gone. 101
 	// without the two approvals routes and the three of
-	// /api/v0/settings/permissions (0.7.4).
-	if len(ops) != 101 {
-		t.Errorf("%d endpoints, want 101: %v", len(ops), ops)
+	// /api/v0/settings/permissions (0.7.4). 109 with the eight of
+	// /api/v0/automations (0.7.6): a run's turns are started by its steps'
+	// calls, each POST /api/v0/turns.
+	if len(ops) != 109 {
+		t.Errorf("%d endpoints, want 109: %v", len(ops), ops)
 	}
 	for _, want := range []string{"POST /api/v0/turns", "GET /api/v0/turns", "GET /api/v0/turns/{id}", "POST /api/v0/turns/{id}/stop",
 		"GET /api/v0/turns/{id}/diff", "GET /api/v0/workspaces/{id}/changes", "POST /api/v0/workspaces/{id}/apply",
@@ -569,11 +571,11 @@ func TestOneEndpointStartsEveryTurn(t *testing.T) {
 	// agent is required only on a session's first turn on an agent: later
 	// turns run on the session's agent. session is required unless a first
 	// turn names its folder (folder or folder_ref) to open one (0.7.1), which
-	// the route checks: the schema requires only prompt.
-	if !slices.Equal(req.Required, []string{"prompt"}) {
-		t.Errorf("TurnRequest requires %v, want prompt only: session, or folder or folder_ref with agent, is checked by the route", req.Required)
+	// the route checks. So is prompt, which a command has none of (0.7.6).
+	if len(req.Required) != 0 {
+		t.Errorf("TurnRequest requires %v, want nothing: what a turn needs is checked by the route", req.Required)
 	}
-	for _, f := range []string{"session", "folder", "folder_ref", "on", "agent"} {
+	for _, f := range []string{"prompt", "command", "session", "folder", "folder_ref", "on", "agent"} {
 		if req.Properties[f] == nil {
 			t.Errorf("TurnRequest has no %s", f)
 		}

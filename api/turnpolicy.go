@@ -15,7 +15,7 @@ import (
 )
 
 // agentNamed is the object a line names agent ag by: Agent::<name>, or, for a
-// turn named by harness alone (no saved agent), its id or harness.
+// command, its harness: a session opened for one names it as its agent.
 func agentNamed(ag agents.Agent) string {
 	name := ag.Name
 	if name == "" {
@@ -27,23 +27,29 @@ func agentNamed(ag agents.Agent) string {
 	return policy.Named(policy.Agent, name)
 }
 
-// decideTurn decides a turn of ag for c. It has answered when it says no.
+// turnAsk is what a turn of ag in session, or in one not made yet for "", asks
+// of c's key. The door asks it (decideTurn), and so does the add of an
+// automation that starts by itself, for each turn its steps start (needsOf).
 //
 // A command line is no agent's, so it is no startTurn on one: the person's is
-// runShell, and a turn's (run_command) is runCommand in session, or in one
-// not made yet for "". An agent whose key forbids startTurn except on its
-// reviewer still runs its tests.
-func (c *caller) decideTurn(a *API, w http.ResponseWriter, session string, ag agents.Agent) bool {
+// runShell, and a turn's (run_command) is runCommand in session. An agent whose
+// key forbids startTurn except on its reviewer still runs its tests.
+func (c *caller) turnAsk(session string, ag agents.Agent) policy.Ask {
 	h, ok := harness.Get(ag.Harness)
 	switch {
 	case !ok || !h.Info().NoModel:
-		return c.decide(a, w, "startTurn", agentNamed(ag))
+		return policy.Ask{Action: "startTurn", On: agentNamed(ag)}
 	case c.Turn == "":
-		return c.decide(a, w, "runShell", "")
+		return policy.Ask{Action: "runShell"}
 	case session == "":
-		return c.decide(a, w, "runCommand", policy.New(policy.Session))
+		return policy.Ask{Action: "runCommand", On: policy.New(policy.Session)}
 	}
-	return c.decideIn(a, w, "runCommand", session)
+	return policy.Ask{Action: "runCommand", On: inSessionOn(session)}
+}
+
+// decideTurn decides a turn of ag for c. It has answered when it says no.
+func (c *caller) decideTurn(a *API, w http.ResponseWriter, session string, ag agents.Agent) bool {
+	return c.decideAsk(a, w, c.turnAsk(session, ag))
 }
 
 // withAgent fills spec's agent fields from ag, as the job is made: its

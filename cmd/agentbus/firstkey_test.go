@@ -123,11 +123,11 @@ func TestOldKeyHiddenByItsHash(t *testing.T) {
 	raw := make([]byte, 32)
 	rand.Read(raw)
 	old := hex.EncodeToString(raw)
-	k, _, err := q.CreateKey(queue.DefaultTeam, firstKeyName, false, policy.Root(), "", api.HashOf(old), time.Now())
+	k, _, err := q.CreateKey(queue.DefaultTeam, firstKeyName, false, policy.Root(), nil, api.HashOf(old), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.RevokeKey(queue.DefaultTeam, k.ID, time.Now()); err != nil {
+	if _, err := q.RevokeKey(queue.DefaultTeam, k.ID); err != nil {
 		t.Fatal(err)
 	}
 	text := "export AGENTBUS_TOKEN=" + old + " # mine"
@@ -206,6 +206,7 @@ func signInWith(t *testing.T, svc *service, code string) string {
 // the person removes the file, the key still works.
 func TestFirstKeyWorksAfterItsFileIsRemoved(t *testing.T) {
 	t.Parallel()
+	ownEnv(t).Setenv(newFolderEnv, "1")
 	home := t.TempDir()
 	svc := keysService(t, home)
 	key := readToken(t, home)

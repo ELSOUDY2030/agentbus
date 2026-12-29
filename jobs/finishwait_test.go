@@ -54,7 +54,7 @@ func TestFinishWaitsForTheFinisherAsLongAsTheCaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	accept := func() (queue.Job, queue.Attempt) {
-		if _, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{}); err != nil {
+		if _, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x"}, queue.Links{}); err != nil {
 			t.Fatal(err)
 		}
 		j, a, ok, _, err := q.Take(r.ID, time.Hour, queue.LaneInteractive)

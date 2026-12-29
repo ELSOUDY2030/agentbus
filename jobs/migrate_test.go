@@ -99,9 +99,9 @@ func (e *migEnv) append(ev event.Event) {
 // pre05, the turn.changed an older finisher wrote: no changeset in it.
 func (e *migEnv) oldTurn(session ids.SessionID, c, cp string, pre05 bool) queue.Job {
 	e.t.Helper()
-	spec := queue.Spec{Harness: "claude", Session: session, Prompt: "next"}
+	spec := queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: session, Prompt: "next"}
 	if session == "" {
-		spec = queue.Spec{Harness: "claude", FolderRef: migRef, Machine: migCon, Isolate: true, Prompt: "hi"}
+		spec = queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: migRef, Machine: migCon, Isolate: true, Prompt: "hi"}
 	}
 	if _, _, err := e.q.CreateTurnLinked(queue.DefaultTeam, "", spec, queue.Links{}, nil); err != nil {
 		e.t.Fatal(err)
@@ -138,7 +138,7 @@ func TestQueueWithoutRecordRefuses(t *testing.T) {
 // appliable. And an apply cancelled before it ran has no outcome.
 func TestChangesetOnlyTurnAndCancelledApply(t *testing.T) {
 	e := newMigEnv(t)
-	if _, _, err := e.q.CreateTurnLinked(queue.DefaultTeam, "", queue.Spec{Harness: "claude", FolderRef: migRef, Machine: migCon,
+	if _, _, err := e.q.CreateTurnLinked(queue.DefaultTeam, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: migRef, Machine: migCon,
 		Isolate: true, Prompt: "hi"}, queue.Links{}, nil); err != nil {
 		t.Fatal(err)
 	}

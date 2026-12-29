@@ -2,6 +2,7 @@ package queue
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -45,7 +46,7 @@ func TestUnrecordedWorkPreventsPutAwayAndNeedsDiscard(t *testing.T) {
 			}
 			r.c.add(quiet)
 			r.takeNone(t)
-			kept(t, r.q, id, KeptUnapplied)
+			kept(t, r.q, id, KeptUnrecorded)
 
 			// Discard now queues the real reset to the last applied checkpoint.
 			// Refresh the runner's presence after advancing the quiet clock.
@@ -115,5 +116,64 @@ func TestForkPutAwayNeedsItsWorkRecorded(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check(KeptUnapplied)
+	check(KeptUnrecorded)
+}
+
+// A copy is not put away after a command until a turn that started after it has
+// recorded the copy. A lost command keeps it until a discard, though turns
+// follow, and the reason says what to do.
+func TestACommandKeepsTheCopy(t *testing.T) {
+	r := newPutAwayRig(t, Result{Changeset: hexOf('1'), Checkpoint: "cp1"})
+	n := 0
+	put := func(e event.Event) {
+		t.Helper()
+		n++
+		e.ID, e.Time = fmt.Sprintf("e_%d", n), r.c.now()
+		if e.Kind != event.WorkspaceApplied && e.Kind != event.WorkspaceDiscarded {
+			e.Session = "s_" + e.Turn
+		}
+		if _, _, err := r.st.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := func(turn string, lost bool) {
+		put(event.Event{Kind: event.TurnStarted, Workspace: string(r.ws), Turn: turn, Continuity: "none",
+			Origin: &event.Origin{Kind: event.OriginAsked, Session: string(r.ws), Turn: "t_1"}})
+		put(event.Event{Kind: event.RunEnded, Turn: turn, Unsettled: lost})
+	}
+	turnApplied := func(turn string) {
+		put(event.Event{Kind: event.TurnStarted, Workspace: string(r.ws), Turn: turn})
+		put(event.Event{Kind: event.TurnChanged, Turn: turn, Changeset: hexOf('2'), Checkpoint: turn})
+		put(event.Event{Kind: event.WorkspaceApplied, Workspace: string(r.ws), Turn: turn, Applied: &event.Applied{Result: "applied", To: hexOf('2')}})
+	}
+	check := func(when, want string) {
+		t.Helper()
+		for _, asked := range []bool{false, true} {
+			tx, err := r.q.db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			why, err := r.q.putAwayWhy(tx, DefaultTeam, "put-away", r.ws, false, asked, &Because{Seq: r.st.Last()})
+			_ = tx.Rollback()
+			if err != nil || why != want {
+				t.Errorf("%s, asked %v: kept for %q (%v), want %q", when, asked, why, err, want)
+			}
+		}
+	}
+	yes := true
+	if _, _, err := r.st.Append(event.Event{ID: "e_made", Kind: event.WorkspaceCreated, Workspace: string(r.ws), FolderRef: string(refX), Sandbox: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	turnApplied("t_2")
+	check("before any command", "")
+	command("t_c", false)
+	check("after a command", KeptUnrecorded)
+	turnApplied("t_3")
+	check("after the next turn", "")
+	command("t_lost", true)
+	turnApplied("t_4")
+	turnApplied("t_5")
+	check("after a lost command and turns", KeptUnrecorded)
+	put(event.Event{Kind: event.WorkspaceDiscarded, Workspace: string(r.ws), Discarded: &event.Discarded{ResetTo: hexOf('2')}})
+	check("after a discard", "")
 }

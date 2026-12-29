@@ -50,16 +50,16 @@ func TestModeRefusalHoldsATurnToItsAgent(t *testing.T) {
 // a caller asked, so a retry's hash leaves it out.
 func TestCreateRefusesATurnBeyondItsAgentsMode(t *testing.T) {
 	q, _ := open(t)
-	_, _, err := q.Create(DefaultTeam, KindTurn, "k1", Spec{Harness: "claude", Folder: "/x", Prompt: "hi", AgentMode: ModeCopy}, Links{})
+	_, _, err := q.Create(DefaultTeam, KindTurn, "k1", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi", AgentMode: ModeCopy}, Links{})
 	var refused *ModeRefused
-	if !errors.As(err, &refused) || refused.Why != ModeRefusal(KindTurn, Spec{Folder: "/x", AgentMode: ModeCopy}) {
+	if !errors.As(err, &refused) || refused.Why != ModeRefusal(KindTurn, Spec{AgentID: "claude", Folder: "/x", AgentMode: ModeCopy}) {
 		t.Fatalf("a Copy agent's turn in a folder used as it is: %v, want refused", err)
 	}
 	var n int
 	if err := q.db.QueryRow(`SELECT COUNT(*) FROM jobs`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("%d jobs made (%v), want none", n, err)
 	}
-	j, _, err := q.Create(DefaultTeam, KindTurn, "k2", Spec{Harness: "claude", Folder: "/x", Isolate: true, Prompt: "hi", AgentMode: ModeDirect}, Links{})
+	j, _, err := q.Create(DefaultTeam, KindTurn, "k2", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Isolate: true, Prompt: "hi", AgentMode: ModeDirect}, Links{})
 	if err != nil || j.Spec.AgentMode != ModeDirect || TurnMode(j.Kind, j.Spec) != ModeCopy {
 		t.Fatalf("a Direct agent's turn in a copy: %v, mode %q, want made, in Copy", err, TurnMode(j.Kind, j.Spec))
 	}
@@ -69,11 +69,11 @@ func TestCreateRefusesATurnBeyondItsAgentsMode(t *testing.T) {
 	// A retry of a key that made a turn gets that turn, even when its agent
 	// was narrowed since to a mode the workspace gives more room than: the
 	// key promises the first job, and no new turn is made.
-	first, _, err := q.Create(DefaultTeam, KindTurn, "k3", Spec{Harness: "claude", Folder: "/x", Prompt: "hi", AgentMode: ModeDirect}, Links{})
+	first, _, err := q.Create(DefaultTeam, KindTurn, "k3", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi", AgentMode: ModeDirect}, Links{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, created, err := q.Create(DefaultTeam, KindTurn, "k3", Spec{Harness: "claude", Folder: "/x", Prompt: "hi", AgentMode: ModeCopy}, Links{})
+	again, created, err := q.Create(DefaultTeam, KindTurn, "k3", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi", AgentMode: ModeCopy}, Links{})
 	if err != nil || created || again.ID != first.ID {
 		t.Fatalf("a retry after the agent was narrowed: %v, made %v, job %s, want the first job %s", err, created, again.ID, first.ID)
 	}

@@ -2,26 +2,25 @@ package queue
 
 // The shape of control's data: one row of meta, written as the file is made. A
 // file of another shape is not read. A program the person runs once gives a
-// file of 0.7.3 this one (tools/upgrade074), and a file with no such row is
-// from before 0.7.3.
+// file of 0.7.4 or 0.7.5, which have one shape, this one (tools/upgrade076). An
+// older file is of 0.7.3, or, with no such row, from before it.
 //
-// What changed in 0.7.4 is what the rows mean, not the tables: an agent says
-// itself that it runs with no box, and a Copy agent's key holds the lines its
-// mode took away before.
+// What changed in 0.7.6 is what the rows mean, not the tables: a harness
+// that turns named by itself is no agent, and a command acts with its caller's
+// key.
 
 import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 )
 
 // ShapeKey and Shape are the row of meta that says a jobs.db has this shape.
 // ShapeBefore is the one the upgrade program takes.
 const (
 	ShapeKey    = "shape"
-	Shape       = "0.7.4"
-	ShapeBefore = "0.7.3"
+	Shape       = "0.7.6"
+	ShapeBefore = "0.7.4"
 )
 
 var (
@@ -66,7 +65,7 @@ func shapeOf(db rowReader) (empty bool, err error) {
 		return false, nil
 	case ShapeBefore:
 		return false, ErrNotUpgraded
-	case "":
+	case "", "0.7.3":
 		return false, ErrTooOld
 	}
 	return false, ErrOtherShape
@@ -89,23 +88,6 @@ func shape(db *sql.DB) error {
 	}
 	if _, err := tx.Exec(`INSERT INTO meta(key, value) VALUES (?, ?)`, ShapeKey, Shape); err != nil {
 		return fmt.Errorf("queue: write meta: %w", err)
-	}
-	return tx.Commit()
-}
-
-// newBuiltIns is builtInsTx at a start, below the live root if there is one.
-func newBuiltIns(db *sql.DB, now time.Time) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("queue: make the built-in agents: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	root, err := rootOf(tx, DefaultTeam)
-	if err != nil || root == "" {
-		return err
-	}
-	if err := builtInsTx(tx, root, false, now); err != nil {
-		return err
 	}
 	return tx.Commit()
 }

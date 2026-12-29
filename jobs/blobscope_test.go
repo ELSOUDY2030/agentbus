@@ -66,7 +66,7 @@ func TestRunnerReadsOnlyItsOwnBlobs(t *testing.T) {
 		b, _ := json.Marshal(workspace.Changeset{Space: "s_" + name, Checkpoint: "t", Snapshot: sd.tree, Files: []workspace.FileChange{
 			{Path: "c.txt", Now: &workspace.File{Hash: sd.file, Size: 1, Mode: 0o644}}}})
 		sd.cs = put(b)
-		makeJob(t, q, queue.Spec{Harness: "claude", Prompt: "p", Session: ids.SessionID("s_" + name)})
+		makeJob(t, q, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "p", Session: ids.SessionID("s_" + name)})
 		var taken TakenWork
 		if code := send(t, srv, sd.tok, "POST", "/api/v0/runner/take", TakeRequest{Protocol: ProtocolVersion, Lane: queue.LaneInteractive}, &taken); code != 200 || taken.Job == nil {
 			t.Fatalf("take %s: %d", name, code)
@@ -216,7 +216,7 @@ func TestMissingFailsAlikeWhenTheScopeCannotBeRead(t *testing.T) {
 				return h
 			}
 			tok := enrollOther(t, srv, 1).Token
-			makeJob(t, q, queue.Spec{Harness: "claude", Prompt: "p", Session: "s_c", ApplyFrom: tc.bad(put)})
+			makeJob(t, q, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "p", Session: "s_c", ApplyFrom: tc.bad(put)})
 			var taken TakenWork
 			if code := send(t, srv, tok, "POST", "/api/v0/runner/take", TakeRequest{Protocol: ProtocolVersion, Lane: queue.LaneInteractive}, &taken); code != 200 || taken.Job == nil {
 				t.Fatalf("take: %d", code)
@@ -270,7 +270,7 @@ func TestMissingWalksAWholeScopeOnce(t *testing.T) {
 	b, _ := json.Marshal(workspace.Changeset{Space: "s_w", Checkpoint: "t", Snapshot: tree})
 	cs, _ := st.PutBytes(b)
 	tok := enrollOther(t, srv, 1).Token
-	makeJob(t, q, queue.Spec{Harness: "claude", Prompt: "p", Session: "s_w", ApplyFrom: cs})
+	makeJob(t, q, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "p", Session: "s_w", ApplyFrom: cs})
 	var taken TakenWork
 	if code := send(t, srv, tok, "POST", "/api/v0/runner/take", TakeRequest{Protocol: ProtocolVersion, Lane: queue.LaneInteractive}, &taken); code != 200 || taken.Job == nil {
 		t.Fatalf("take: %d", code)

@@ -34,7 +34,7 @@ func TestUpWithAnthropicBaseURLRunsClaude(t *testing.T) {
 	callOut := filepath.Join(scratch, "call")
 	report := filepath.Join(scratch, "report")
 	env := append(ownEnv(t).Environ(),
-		"AGENTBUS_HOME="+home,
+		usedHome(t, home),
 		"ABTEST_FAKE_AUTH_EXIT=0", "CLAUDE_CODE_OAUTH_TOKEN="+fakeSubscription,
 		"PATH="+fakeAgentDir(t, "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"ABTEST_FAKE_AGENT=1",

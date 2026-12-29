@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,11 +9,15 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
+	"github.com/staysup/agentbus/agents"
+	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/ids"
 	"github.com/staysup/agentbus/policy"
 	"github.com/staysup/agentbus/queue"
+	"github.com/staysup/agentbus/queue/queuetest"
 )
 
 // memKeys is a KeyStore in memory, for an API a test builds with no queue.
@@ -34,11 +39,29 @@ type memKey struct {
 // API built on a real queue keeps its keys there, as control does, so the
 // walk up a job's keys (queue.Live) finds them.
 func keysIn(q *queue.Queue, key string) queueKeys {
-	k, _, err := q.CreateKey(queue.DefaultTeam, "test", false, policy.Root(), "", HashOf(key), time.Now())
+	k, _, err := q.CreateKey(queue.DefaultTeam, "test", false, policy.Root(), nil, HashOf(key), time.Now())
 	if err != nil {
 		panic(err)
 	}
 	return queueKeys{q, k.ID}
+}
+
+// savedIn is q's saved agents, with the general ones (queuetest.General) saved
+// first, nothing of them due to the record. Call it once q has a key.
+func savedIn(t testing.TB, q *queue.Queue, owner string) *agents.Store {
+	t.Helper()
+	err := queuetest.General(q, ids.OwnerID(owner))
+	if err == nil {
+		_, err = q.SettleDue(100, func(queue.Due) error { return nil }, nil)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := agents.Open(q, event.Owner{Kind: event.OwnerPerson, ID: ids.OwnerID(owner)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return saved
 }
 
 // queueKeys is a queue as the key store. A turn that a test's fake token names
@@ -60,13 +83,13 @@ func (k queueKeys) Chain(team, ref string) ([]policy.Link, error) {
 // keysOf is a key store whose one key, named test, is key.
 func keysOf(key string) *memKeys {
 	m := &memKeys{keys: map[string]*memKey{}}
-	if _, _, err := m.CreateKey(queue.DefaultTeam, "test", false, policy.Root(), "", HashOf(key), time.Now()); err != nil {
+	if _, _, err := m.CreateKey(queue.DefaultTeam, "test", false, policy.Root(), nil, HashOf(key), time.Now()); err != nil {
 		panic(err)
 	}
 	return m
 }
 
-func (m *memKeys) CreateKey(team, name string, signIn bool, spec policy.Spec, maker, hash string, now time.Time) (queue.Key, *queue.Key, error) {
+func (m *memKeys) CreateKey(team, name string, signIn bool, spec policy.Spec, maker *queue.By, hash string, now time.Time) (queue.Key, *queue.Key, error) {
 	return m.CreateKeyBy(team, name, signIn, spec, maker, hash, nil, now)
 }
 
@@ -85,12 +108,13 @@ func (m *memKeys) SettleDue(_ int, write func(queue.Due) error, _ func(queue.Due
 	return n, nil
 }
 
-func (m *memKeys) CreateKeyBy(_, name string, signIn bool, spec policy.Spec, maker, hash string, actor json.RawMessage, now time.Time) (queue.Key, *queue.Key, error) {
+func (m *memKeys) CreateKeyBy(_, name string, signIn bool, spec policy.Spec, asker *queue.By, hash string, actor json.RawMessage, now time.Time) (queue.Key, *queue.Key, error) {
 	if !queue.ValidKeyName(name) {
 		return queue.Key{}, nil, queue.ErrKeyName
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	maker := refOf(asker)
 	if m.live(maker) != nil {
 		return queue.Key{}, nil, queue.ErrMakerRevoked
 	}
@@ -142,6 +166,14 @@ func (m *memKeys) KeyByHash(hash string) (queue.Key, error) {
 		}
 	}
 	return queue.Key{}, queue.ErrNotFound
+}
+
+// refOf is by's turn, else its key; "" for none.
+func refOf(by *queue.By) string {
+	if by == nil {
+		return ""
+	}
+	return cmp.Or(by.Turn, by.KeyID)
 }
 
 // chain is key ref's policy chain, the root first; m.mu is held.
@@ -215,7 +247,7 @@ func (m *memKeys) Key(_, id string) (queue.Key, error) {
 
 // UpdateKey, MadeBelow and OpenWork need the queue's rows: a test of them runs
 // on one (newJobsEnv).
-func (m *memKeys) UpdateKey(string, string, string, int, policy.Spec, json.RawMessage, time.Time) (queue.Key, error) {
+func (m *memKeys) UpdateKey(string, string, *queue.By, int, policy.Spec, json.RawMessage, time.Time) (queue.Key, error) {
 	return queue.Key{}, errors.New("memKeys changes no key: use newJobsEnv")
 }
 
@@ -234,13 +266,10 @@ func (m *memKeys) Live(_, ref string) error {
 	return m.live(ref)
 }
 
-func (m *memKeys) WithLive(_, ref string, fn func() error) error {
-	if ref == "" {
-		return fn()
-	}
+func (m *memKeys) WithLive(_ string, by *queue.By, fn func() error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.live(ref); err != nil {
+	if err := m.live(refOf(by)); err != nil {
 		return err
 	}
 	return fn()
@@ -273,14 +302,14 @@ func (m *memKeys) Keys(string) ([]queue.Key, error) {
 	return out, nil
 }
 
-func (m *memKeys) RevokeKey(team, id string, now time.Time) (queue.Key, error) {
-	return m.RevokeKeyBy(team, id, "", nil, now)
+func (m *memKeys) RevokeKey(team, id string) (queue.Key, error) {
+	return m.RevokeKeyBy(team, id, nil, nil)
 }
 
-func (m *memKeys) RevokeKeyBy(_, id, by string, actor json.RawMessage, now time.Time) (queue.Key, error) {
+func (m *memKeys) RevokeKeyBy(_, id string, by *queue.By, actor json.RawMessage) (queue.Key, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.live(by); err != nil {
+	if err := m.live(refOf(by)); err != nil {
 		return queue.Key{}, err
 	}
 	k, ok := m.keys[id]
@@ -288,7 +317,7 @@ func (m *memKeys) RevokeKeyBy(_, id, by string, actor json.RawMessage, now time.
 		return queue.Key{}, queue.ErrNotFound
 	}
 	k.revoked = true
-	m.due = append(m.due, queue.Due{What: queue.DueKeyRevoked, ID: id, APIKey: k.k, Actor: actor, At: now.UnixNano()})
+	m.due = append(m.due, queue.Due{What: queue.DueKeyRevoked, ID: id, APIKey: k.k, Actor: actor, At: time.Now().UnixNano()})
 	return k.k, nil
 }
 

@@ -27,7 +27,7 @@ var askers = map[string]bool{"decideIn": true, "keepsIn": true, "keeps": true, "
 // Every route says where its resource sits among sessions (checkIn), and a
 // route whose handler finds the session (inBody, inItems, inQuery) has a
 // handler that asks it: the method its table row serves calls one of askers,
-// itself or through the package's own methods it calls. A new route that
+// itself or through the package's own methods and functions it calls. A new route that
 // forgets fails here, or in the table's check, before it serves.
 func TestEveryRouteAsksItsSession(t *testing.T) {
 	t.Parallel()
@@ -49,7 +49,7 @@ func TestEveryRouteAsksItsSession(t *testing.T) {
 		ast.Inspect(file, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.FuncDecl:
-				if n.Recv != nil {
+				if n.Recv != nil || methods[n.Name.Name] == nil {
 					methods[n.Name.Name] = n
 				}
 			case *ast.CompositeLit:

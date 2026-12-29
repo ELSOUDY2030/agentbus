@@ -37,6 +37,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -203,6 +204,8 @@ func (at *attempt) merge() string {
 		return earlier + "Your folder is not where it was, so nothing was taken in." + kept
 	case errors.Is(err, isolation.ErrNoUpdate):
 		return earlier + "This workspace's copy cannot take in your folder's changes, during a turn or between turns, so nothing was taken in. Calling update_files again will not change that." + kept
+	case errors.Is(err, isolation.ErrTooManyTaken):
+		return earlier + "Nothing was taken in: " + err.Error() + "." + kept
 	case errors.Is(err, isolation.ErrNoSwap):
 		return "AgentBus cannot swap files into your copy in one step on this disk, so it cannot take in your folder's changes safely while your turn runs." + kept + " They are taken in between turns."
 	case err != nil:
@@ -327,7 +330,7 @@ const keptSaved = " when it was replaced is saved outside your files, so it neve
 // seen records each kept content the note shows whole (seen(k, true)), so
 // a later answer gives only the others.
 func leftText(left []string, kept []isolation.Kept, read func(isolation.Kept) ([]byte, error), seen func(isolation.Kept, bool) bool) string {
-	text := countFiles(len(left)) + " changed while AgentBus was taking the folder's changes in (a command of yours may still run): " +
+	text := countFiles(len(left)) + " could not be made as your folder has them: they changed while AgentBus was taking the folder's changes in (a command of yours may still run), something was in the way, or your folder no longer ignores them: " +
 		strings.Join(left, ", ") + ". Where both versions are text they are joined, with conflict markers (<<<<<<< and >>>>>>>) where they meet."
 	for _, k := range kept {
 		content, err := read(k)
@@ -471,19 +474,9 @@ func (at *attempt) publishUpdates(ctx context.Context, start, end string) ([]que
 	}
 	var out []queue.UpdateResult
 	for _, u := range ups {
-		from, err := at.r.publish(ctx, at.space, u.Theirs)
+		res, err := at.r.publishUpdate(ctx, at.space, u)
 		if err != nil {
 			return nil, err
-		}
-		to, err := at.r.publish(ctx, at.space, u.Merged)
-		if err != nil {
-			return nil, err
-		}
-		res := queue.UpdateResult{From: from, To: to, TheirsCheckpoint: u.Theirs, MergedCheckpoint: u.Merged, Unresolved: u.Unresolved}
-		// Every path the write left as it was, with what it held then: an
-		// apply refuses one the copy still holds so.
-		for _, p := range u.Left {
-			res.Left = append(res.Left, queue.LeftFile{Path: p, Hash: u.LeftAs[p]})
 		}
 		out = append(out, res)
 	}
@@ -495,6 +488,44 @@ func (at *attempt) publishUpdates(ctx context.Context, start, end string) ([]que
 		return nil, &localError{errUpdatesTooLarge}
 	}
 	return out, nil
+}
+
+// publishUpdate puts the two sides of update u of s in control's store, and
+// answers u as control records it.
+func (r *Runner) publishUpdate(ctx context.Context, s *isolation.Space, u isolation.Update) (queue.UpdateResult, error) {
+	from, err := r.publish(ctx, s, u.Theirs)
+	if err != nil {
+		return queue.UpdateResult{}, err
+	}
+	to, err := r.publish(ctx, s, u.Merged)
+	if err != nil {
+		return queue.UpdateResult{}, err
+	}
+	res := queue.UpdateResult{From: from, To: to, TheirsCheckpoint: u.Theirs, MergedCheckpoint: u.Merged, Unresolved: u.Unresolved}
+	// Every path the write left as it was, with what it held then: an
+	// apply refuses one the copy still holds so.
+	for _, p := range u.Left {
+		res.Left = append(res.Left, queue.LeftFile{Path: p, Hash: u.LeftAs[p]})
+	}
+	return res, nil
+}
+
+// together is ups, oldest first with no turn between them, as the one update an
+// update job tells of: the newest merge, which holds the earlier ones, with the
+// files every one of them left for a look.
+func together(ups []isolation.Update) isolation.Update {
+	all := ups[len(ups)-1]
+	unresolved, left := map[string]bool{}, map[string]string{}
+	for _, u := range ups {
+		for _, p := range u.Unresolved {
+			unresolved[p] = true
+		}
+		for _, p := range u.Left {
+			left[p] = u.LeftAs[p] // the newest look at it
+		}
+	}
+	all.Unresolved, all.Left, all.LeftAs = slices.Sorted(maps.Keys(unresolved)), slices.Sorted(maps.Keys(left)), left
+	return all
 }
 
 // maxUpdatesBody is the share of a finish's body a turn's updates may take:

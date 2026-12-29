@@ -525,11 +525,11 @@ func TestRunRefusals(t *testing.T) {
 		return out
 	}
 	const (
-		badAgent  = "agent \"opencode\" is not a saved agent; GET /api/v0/agents lists them"
+		badAgent  = `agent "opencode" is not a saved agent; GET /api/v0/agents lists them. The package opencode makes one: POST /api/v0/agents with {"from":{"package":"opencode"}}`
 		noAgent   = "agent is required on a session's first turn: name the saved agent that answers in this session (GET /api/v0/agents lists them)"
 		badPrompt = "prompt must be from 1 byte to 256 KiB, with no NUL byte"
 		badModel  = "model must match ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$"
-		badBody   = "the body must be one JSON object with prompt, and with agent or session, and optionally folder or folder_ref (and on), model and idempotency_key, at most 2 MiB"
+		badBody   = "the body must be one JSON object with prompt, and with agent or session, or with command alone, and optionally folder or folder_ref (and on), report, model and idempotency_key, at most 2 MiB"
 	)
 	for _, tc := range []struct {
 		name string

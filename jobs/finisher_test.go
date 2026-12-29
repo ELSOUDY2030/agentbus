@@ -53,7 +53,7 @@ func TestFinisherPassReadsPastFailedFinishes(t *testing.T) {
 	const n = 7 // two full pages that fail, then one that works
 	var jobs []queue.Job
 	for i := range n {
-		if _, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{}); err != nil {
+		if _, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x"}, queue.Links{}); err != nil {
 			t.Fatal(err)
 		}
 		j, a, ok, _, err := q.Take(r.ID, time.Minute, queue.LaneInteractive)
@@ -108,7 +108,7 @@ func TestTurnUpdateFoldEndsInOnePass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "x"}, queue.Links{}); err != nil {
+	if _, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "x"}, queue.Links{}); err != nil {
 		t.Fatal(err)
 	}
 	j, a, ok, _, err := q.Take(r.ID, time.Minute, queue.LaneInteractive)

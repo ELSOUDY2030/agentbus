@@ -400,8 +400,10 @@ func TestRunWithSessionRunsNextTurnInSameSession(t *testing.T) {
 		}
 		// The reply names the turn's message too (0.6.14): control's id.
 		msg, _ := out["message"].(string)
-		if strings.HasSuffix(base, "/t/"+next) || !strings.HasPrefix(msg, "m_") ||
-			strings.TrimSpace(raw) != `{"session":"`+id+`","turn":"`+next+`","state":"working"`+again+`,"message":"`+msg+`"}` ||
+		// And the workspace it runs in, the session's own (0.7.6).
+		ws, _ := snapSession(t, svc, tok, id)["workspace"].(string)
+		if ws == "" || strings.HasSuffix(base, "/t/"+next) || !strings.HasPrefix(msg, "m_") ||
+			strings.TrimSpace(raw) != `{"session":"`+id+`","turn":"`+next+`","workspace":"`+ws+`","state":"working"`+again+`,"message":"`+msg+`"}` ||
 			out["base_url"] != session+"/t/"+next {
 			t.Fatalf("%s: %s, want 202 with the same id, a new turn, and the session's base URL with it", name, raw)
 		}
@@ -570,7 +572,7 @@ func TestRunWithSessionRefusals(t *testing.T) {
 
 	// Body refusals, as runs.
 	const badPrompt = "prompt must be from 1 byte to 256 KiB, with no NUL byte"
-	const badBody = "the body must be one JSON object with prompt, and with agent or session, and optionally folder or folder_ref (and on), model and idempotency_key, at most 2 MiB"
+	const badBody = "the body must be one JSON object with prompt, and with agent or session, or with command alone, and optionally folder or folder_ref (and on), report, model and idempotency_key, at most 2 MiB"
 	for _, tc := range []struct {
 		name string
 		body string

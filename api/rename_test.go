@@ -172,7 +172,7 @@ func TestNoTurnArchivesASession(t *testing.T) {
 				t.Fatal(err)
 			}
 			sid := e.newSession(t, t.TempDir(), mode != policy.Direct)
-			j, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Folder: "/x", Prompt: "hi"}, queue.Links{})
+			j, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi"}, queue.Links{})
 			if err != nil {
 				t.Fatal(err)
 			}

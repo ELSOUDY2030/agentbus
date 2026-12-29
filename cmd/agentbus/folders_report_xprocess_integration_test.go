@@ -36,7 +36,7 @@ func TestXProcTypedFolderOnRemoteRunnerUnderUp(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(upRunnerState(home), "folders.json"), unreadable, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	env := append(ownEnv(t).Environ(), "AGENTBUS_HOME="+home, "AGENTBUS_TEST_PROBE_MS=3000")
+	env := append(ownEnv(t).Environ(), usedHome(t, home), "AGENTBUS_TEST_PROBE_MS=3000")
 	// Cleanups run last first: up stops (startUp's), then its runner leaves.
 	var up *upProc
 	t.Cleanup(func() { waitRunnerGone(t, home, up.listens()) })

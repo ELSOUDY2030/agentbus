@@ -310,14 +310,14 @@ func TestStepObjectValuesResolve(t *testing.T) {
 	}
 }
 
-// timeout_minutes goes from ask_agent and start_agent to the turn they start,
+// timeout_minutes goes from start_agent to the turn it starts,
 // and is left out when the call names none. A bad one is refused before the
 // first step, in the route's words; 0 is none, as the route reads it.
 func TestAskedTimeLimitIsTheRoutes(t *testing.T) {
 	t.Parallel()
 	a := &API{}
 	out := map[string]map[string]any{"session": {"session": "s_new"}}
-	for _, app := range []toolreg.Tool{askAgentApp(), startAgentApp()} {
+	for _, app := range []toolreg.Tool{startAgentApp()} {
 		steps := app.Run.App.Steps
 		start := steps[len(steps)-1]
 		body, _, why := a.resolveStep(start, map[string]any{"agent": "a_1", "prompt": "hi", "timeout_minutes": 7.0}, "s_caller", out)
@@ -329,7 +329,7 @@ func TestAskedTimeLimitIsTheRoutes(t *testing.T) {
 			t.Errorf("%s with none sends %v (%s)", app.Name, body, why)
 		}
 	}
-	for _, app := range []toolreg.Tool{askAgentApp(), startAgentApp(), runCommandApp()} {
+	for _, app := range []toolreg.Tool{startAgentApp()} {
 		// As written in code, and as read back from the store.
 		stored := map[string]any{}
 		b, err := json.Marshal(app.Inputs)

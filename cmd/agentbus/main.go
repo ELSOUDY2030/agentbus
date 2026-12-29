@@ -908,8 +908,6 @@ func start(c config) (*service, error) {
 			st.Close()
 			return nil, err
 		}
-		// After the first key: it is the root, and makes the built-in agents
-		// with it (queue/agents.go).
 		if saved, err = agents.Open(q, event.Owner{Kind: event.OwnerPerson, ID: ids.OwnerID(st.Owner())}, nil); err != nil {
 			closeQ()
 			st.Close()
@@ -1582,6 +1580,16 @@ func (s *service) sweep(svcLog *logfile.Log, name func(string) string) {
 	if s.store != nil {
 		life = &jobs.Lifecycle{Queue: s.queue, Record: s.store, Logf: svcLog.Printf}
 	}
+	// The reactor of automations (api/reactor.go): it goes on from the record.
+	if s.api != nil && s.store != nil {
+		beside.Add(1)
+		go func() {
+			defer beside.Done()
+			s.api.RunAutomations(ctx, func(r queue.RunResult) (string, error) {
+				return s.queue.DeliverRun(queue.DefaultTeam, r, s.deliverTo, s.deliveredAgent)
+			})
+		}()
+	}
 	go func() {
 		defer close(s.sweepDone)
 		defer beside.Wait()
@@ -1659,33 +1667,14 @@ func (s *service) sweep(svcLog *logfile.Log, name func(string) string) {
 				// for each undelivered asked job, and backfill chain.by/by_session
 				// from asker) would close both; for this dev milestone the store
 				// is drained before upgrade instead.
-				deliverTo := func(session string) (queue.DeliverTo, bool, error) {
-					ws, found, err := s.store.WorkspaceOf(ids.SessionID(session))
-					if err != nil || !found {
-						return queue.DeliverTo{}, false, err
-					}
-					w, ok, err := s.store.Workspace(ws)
-					if err == nil && !ok {
-						// A session with no folder has no workspace: it runs in
-						// scratch, its own or its asker's.
-						var owner ids.SessionID
-						if owner, ok, err = s.store.ScratchAt(ws); err == nil && ok {
-							return queue.DeliverTo{Workspace: string(ws), Scratch: owner}, true, nil
-						}
-					}
-					if err != nil || !ok {
-						return queue.DeliverTo{}, false, err
-					}
-					return queue.DeliverTo{Workspace: w.ID, FolderRef: w.FolderRef, Folders: api.Places(w), Machine: w.Machine, Isolate: w.Sandbox, Fork: api.ForkOf(w), Asked: w.Asked}, true, nil
-				}
-				if n, err := s.queue.FireOns(queue.DefaultTeam, s.store.Ended, deliverTo, name, s.deliveredAgent); err != nil {
+				if n, err := s.queue.FireOns(queue.DefaultTeam, s.store.Ended, s.deliverTo, name, s.deliveredAgent); err != nil {
 					svcLog.Printf("queue.fire_ons_failed")
 				} else if n > 0 {
 					svcLog.Printf("queue.results_delivered n=%d", n)
 				}
 				// An on over a session: each of its turns that ended since
 				// the on's cursor delivers its reply (queue/watchon.go).
-				if n, err := s.queue.FireWatchOns(queue.DefaultTeam, s.recordEvents, deliverTo, name, s.deliveredAgent); err != nil {
+				if n, err := s.queue.FireWatchOns(queue.DefaultTeam, s.recordEvents, s.deliverTo, name, s.deliveredAgent); err != nil {
 					svcLog.Printf("queue.fire_watch_ons_failed")
 				} else if n > 0 {
 					svcLog.Printf("queue.results_delivered n=%d", n)
@@ -1697,6 +1686,13 @@ func (s *service) sweep(svcLog *logfile.Log, name func(string) string) {
 					svcLog.Printf("queue.fire_record_ons_failed")
 				} else if n > 0 {
 					svcLog.Printf("queue.put_aways_queued n=%d", n)
+				}
+				// A timer that is due starts its turn, or is skipped
+				// (queue/timer.go).
+				if n, err := s.queue.FireTimers(queue.DefaultTeam, s.api.StartTimer); err != nil {
+					svcLog.Printf("queue.fire_timers_failed")
+				} else if n > 0 {
+					svcLog.Printf("queue.timers_fired n=%d", n)
 				}
 				if life != nil {
 					life.Tick()
@@ -1862,6 +1858,27 @@ func (s *service) jobDelay(kind string) (time.Duration, bool) {
 		return 0, false
 	}
 	return p.PutAwayAfter()
+}
+
+// deliverTo is where a delivery into session runs: its workspace, from the
+// record, or for a session with no folder the scratch it works in, its own or
+// its asker's.
+func (s *service) deliverTo(session string) (queue.DeliverTo, bool, error) {
+	ws, found, err := s.store.WorkspaceOf(ids.SessionID(session))
+	if err != nil || !found {
+		return queue.DeliverTo{}, false, err
+	}
+	w, ok, err := s.store.Workspace(ws)
+	if err == nil && !ok {
+		var owner ids.SessionID
+		if owner, ok, err = s.store.ScratchAt(ws); err == nil && ok {
+			return queue.DeliverTo{Workspace: string(ws), Scratch: owner}, true, nil
+		}
+	}
+	if err != nil || !ok {
+		return queue.DeliverTo{}, false, err
+	}
+	return queue.DeliverTo{Workspace: w.ID, FolderRef: w.FolderRef, Folders: api.Places(w), Machine: w.Machine, Isolate: w.Sandbox, Fork: api.ForkOf(w), Asked: w.Asked}, true, nil
 }
 
 // deliveredAgent is the agent a delivered result's turn runs on

@@ -80,7 +80,7 @@ func setAtOnce(t *testing.T, q *Queue, r Runner, n int) Runner {
 
 func job(t *testing.T, q *Queue, key string) Job {
 	t.Helper()
-	j, _, err := q.Create(DefaultTeam, KindTurn, key, Spec{Harness: "claude", Folder: "/x", Prompt: "hi"}, Links{})
+	j, _, err := q.Create(DefaultTeam, KindTurn, key, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi"}, Links{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,14 +505,14 @@ func TestEventsIdempotent(t *testing.T) {
 func TestCreateIdempotent(t *testing.T) {
 	q, _ := open(t)
 	one := job(t, q, "k1")
-	two, created, err := q.Create(DefaultTeam, KindTurn, "k1", Spec{Harness: "claude", Folder: "/x", Prompt: "hi"}, Links{})
+	two, created, err := q.Create(DefaultTeam, KindTurn, "k1", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi"}, Links{})
 	if err != nil || created || two.ID != one.ID {
 		t.Fatalf("retry: %+v %v %v", two, created, err)
 	}
-	if _, _, err := q.Create(DefaultTeam, KindTurn, "k1", Spec{Harness: "claude", Folder: "/x", Prompt: "other"}, Links{}); !errors.Is(err, ErrKeyConflict) {
+	if _, _, err := q.Create(DefaultTeam, KindTurn, "k1", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "other"}, Links{}); !errors.Is(err, ErrKeyConflict) {
 		t.Fatalf("other fields: %v", err)
 	}
-	if _, _, err := q.Create(DefaultTeam, KindApply, "k1", Spec{Harness: "claude", Folder: "/x", Prompt: "hi"}, Links{}); !errors.Is(err, ErrKeyConflict) {
+	if _, _, err := q.Create(DefaultTeam, KindApply, "k1", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi"}, Links{}); !errors.Is(err, ErrKeyConflict) {
 		t.Fatalf("other kind: %v", err)
 	}
 	list, err := q.List(DefaultTeam, Filter{}, 10)
@@ -545,7 +545,7 @@ func TestEventsAfterLeaseNotCurrent(t *testing.T) {
 func TestSessionAffinityAndClose(t *testing.T) {
 	q, _ := open(t)
 	a, b := runner(t, q, 2), runner(t, q, 2)
-	first, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Repo: "/r", Base: "main", Prompt: "one"}, Links{})
+	first, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Repo: "/r", Base: "main", Prompt: "one"}, Links{})
 	s1 := first.Session // the session the queue named for the first job
 	if err != nil {
 		t.Fatal(err)
@@ -562,7 +562,7 @@ func TestSessionAffinityAndClose(t *testing.T) {
 	if err != nil || done.Workspace == nil || done.Workspace.Machine != a.MachineID() || done.Workspace.Folder != "/w/job_1" {
 		t.Fatalf("first: %+v %v", done.Workspace, err)
 	}
-	next, _, _ := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Session: ids.SessionID(s1), Prompt: "two"}, Links{})
+	next, _, _ := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(s1), Prompt: "two"}, Links{})
 	if _, _, ok, _, _ := q.Take(b.ID, lease, LaneInteractive); ok {
 		t.Fatal("another runner took the session's job")
 	}
@@ -585,7 +585,7 @@ func TestSessionAffinityAndClose(t *testing.T) {
 	if err != nil || w.Closed == nil || w.Folder != "/w/job_1" {
 		t.Fatalf("close: %+v %v", w, err)
 	}
-	if _, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Session: ids.SessionID(s1), Prompt: "three"}, Links{}); !errors.Is(err, ErrSessionClosed) {
+	if _, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(s1), Prompt: "three"}, Links{}); !errors.Is(err, ErrSessionClosed) {
 		t.Fatalf("a job for a closed session: %v", err)
 	}
 	// Delete-on-close is retired: Take hands no cleanup, to this runner or any
@@ -610,7 +610,7 @@ func TestSessionAffinityAndClose(t *testing.T) {
 func TestUnknownSessionAnyRunner(t *testing.T) {
 	q, _ := open(t)
 	r := runner(t, q, 1)
-	j, _, _ := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Session: "outside", Prompt: "x"}, Links{})
+	j, _, _ := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: "outside", Prompt: "x"}, Links{})
 	got, _, ok, _, err := q.Take(r.ID, lease, LaneInteractive)
 	if err != nil || !ok || got.ID != j.ID || got.Workspace != nil {
 		t.Fatalf("%+v %v %v", got, ok, err)
@@ -625,7 +625,7 @@ func TestSessionTurnsOneAtATime(t *testing.T) {
 	r1, r2 := runner(t, q, 2), runner(t, q, 2)
 	mk := func() Job {
 		c.add(time.Millisecond) // the queue's order is the order they were made
-		j, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Session: "s1", Prompt: "next"}, Links{})
+		j, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: "s1", Prompt: "next"}, Links{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -690,7 +690,7 @@ func TestTurnsAhead(t *testing.T) {
 	first := job(t, q, "")
 	mk := func() Job {
 		c.add(time.Millisecond)
-		j, _, err := q.CreateTurnLinked(DefaultTeam, "", Spec{Harness: "claude", Session: ids.SessionID(first.Session), Prompt: "next"}, Links{}, nil)
+		j, _, err := q.CreateTurnLinked(DefaultTeam, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(first.Session), Prompt: "next"}, Links{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

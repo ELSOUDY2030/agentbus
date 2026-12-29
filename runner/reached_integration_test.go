@@ -24,7 +24,7 @@ func TestTurnChangesThatDoNotGetThroughEndNotKept(t *testing.T) {
 	pinCopy(t)
 	src := t.TempDir()
 	write(t, filepath.Join(src, "a.txt"), "v1\n")
-	j := w.create(t, queue.Spec{Harness: "claude", Folder: src, Isolate: true, Prompt: "write b.txt two"})
+	j := w.create(t, queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "write b.txt two"})
 	w.release()
 	waitFor(t, "the turn ended", func() bool { return w.job(t, j.ID).Ended != nil })
 	n := w.job(t, j.ID)

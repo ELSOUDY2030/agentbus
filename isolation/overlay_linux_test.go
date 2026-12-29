@@ -296,21 +296,6 @@ func TestScanFailsOnAStop(t *testing.T) {
 	}
 }
 
-// An overlay keeps no private git: frozen at the call (forkFrozenAtTheCall).
-// TestOverlayInUserNamespace runs it again in a user namespace, as a runner
-// that is not root makes its copies.
-func TestForkOfAnOverlayIsFrozenAtTheCall(t *testing.T) {
-	overlayOK(t)
-	src := t.TempDir()
-	fixture(t, src, map[string]string{"a.txt": "a0", "cache/obj": "o0"})
-	age(t, src)
-	_, s := open(t, Overlay, src)
-	if s.Backend != Overlay || !mounted(s.Root) {
-		t.Fatalf("not an overlay: %+v", s)
-	}
-	forkFrozenAtTheCall(t, s)
-}
-
 // A copy of a git worktree on the overlay backend has a repo of its own, as
 // on the copy backend, and so does a fork of it (standalone_test.go).
 func TestOverlayWorktreeHasItsOwnRepo(t *testing.T) {
@@ -404,7 +389,7 @@ func TestOverlayOfACloneHasItsOwnRepo(t *testing.T) {
 	cloneOwnRepo(t, Overlay)
 }
 
-func TestOverlayForkRebuildsAFrozenTop(t *testing.T) {
+func TestOverlayForkRebuildsTheTop(t *testing.T) {
 	overlayOK(t)
-	forkRebuildsAFrozenTop(t, func(t *testing.T, folder string) (Backend, *Space) { return open(t, Overlay, folder) })
+	forkRebuildsTheTop(t, func(t *testing.T, folder string) (Backend, *Space) { return open(t, Overlay, folder) })
 }

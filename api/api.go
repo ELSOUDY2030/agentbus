@@ -217,10 +217,14 @@ type API struct {
 	// and before the route's handler runs: a test hook to land a revocation in
 	// that gap (routes.go).
 	beforeServe func(*http.Request)
-	// afterRecord, when set, runs once a one-call first turn's plan is in
-	// the record, inside its job's write: an error from it fails that write
+	// afterRecord, when set, runs once a new session's plan is in
+	// the record, inside the queue's write of it, a first turn's too: an error from it fails that write
 	// as a failed commit would, after the record took the plan. Tests only.
 	afterRecord func() error
+	// stopping, when set, runs in a stop (stopRuns) between its two commits, the
+	// record's and the queue's, held, and after both: an error from it is control
+	// stopping there. Tests only.
+	stopping func(held bool) error
 }
 
 // New returns the API.
@@ -272,18 +276,32 @@ func New(cfg Config) (*API, error) {
 		}
 	}
 	apps := defaultApps()
+	// The tool packages every install serves. One this build cannot serve
+	// stops the service, as a default app does.
+	var packaged []toolreg.Tool
+	for _, p := range cfg.Packages.DefaultTools() {
+		t, bad := packageTool(routeIndex(), p)
+		if bad != nil {
+			return nil, fmt.Errorf("api: tool package %s: %w", p.Package, bad)
+		}
+		packaged = append(packaged, t)
+	}
 	calls := apiTools()
 	for i := range calls {
 		if why := toolreg.Check(&calls[i]); why != "" {
 			return nil, fmt.Errorf("api: default tool %s: %s", calls[i].Name, why)
 		}
 	}
-	reg.SetDefaults(append(append(defaultTools(tools, schemas), apps...), calls...))
+	reg.SetDefaults(slices.Concat(defaultTools(tools, schemas), packaged, apps, calls))
 	a := &API{cfg: cfg, spec: desc, runnerSpec: runnerDesc,
 		registry: reg, routes: routeIndex(), byOp: opIndex(),
 		hosts:    []string{"127.0.0.1:" + cfg.Port, "localhost:" + cfg.Port, "[::1]:" + cfg.Port},
 		streams:  make(chan struct{}, MaxStreams),
 		previews: newSessionGate()}
+	if cfg.Queue != nil {
+		cfg.Queue.ReadRunStoppedWith(a.runStopped)
+		cfg.Queue.StartRunsWith(a.runHooks())
+	}
 	// Validate the default apps against the route table, as createTool does a
 	// custom one: a default app that steps through a route since changed (a
 	// renamed op, a route a turn token may no longer call) stops the service,
@@ -332,8 +350,9 @@ const BlobTimeout = 30 * time.Minute
 // program's own event and the runner protocol.
 func bodyLimit(r *http.Request) int64 {
 	switch p := r.URL.Path; {
-	case p == "/api/v0/turns" || p == "/api/v0/mcp":
-		// A tool call can carry a turn's prompt.
+	case p == "/api/v0/turns" || p == "/api/v0/mcp" || p == "/api/v0/ons" || strings.HasPrefix(p, "/api/v0/automations"):
+		// A tool call can carry a turn's prompt, and so can a timer and an
+		// automation's file, inside JSON, and its inputs.
 		return MaxRunBody
 	case p == "/api/v0/events":
 		return MaxEventBody
@@ -572,6 +591,15 @@ func notAllowed(w http.ResponseWriter, allow string) {
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
+	encodeJSON(w, status, v, false)
+}
+
+// answers sees each answer, and whether its reader was asked (writeShown). It is
+// the tests': they hold every view to that.
+var answers = func(v any, asked bool) {}
+
+func encodeJSON(w http.ResponseWriter, status int, v any, asked bool) {
+	answers(v, asked)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
@@ -791,6 +819,14 @@ func (a *API) sessions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	snap.Sessions = kept
+	origins := make([]**event.Origin, len(kept))
+	for i := range kept {
+		origins[i] = &kept[i].Origin
+	}
+	if err := a.withTitles(c, origins); err != nil {
+		a.internal(w)
+		return
+	}
 	writeJSON(w, http.StatusOK, snap)
 }
 
@@ -901,10 +937,11 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				after = rec.Seq
-				if !events.reads(rec.Data) {
+				data, ok := events.serves(rec.Data)
+				if !ok {
 					continue
 				}
-				if _, err := fmt.Fprintf(w, "id: %s/%d\nevent: %s\ndata: %s\n\n", id, rec.Seq, oneLine(string(rec.Kind)), rec.Data); err != nil {
+				if _, err := fmt.Fprintf(w, "id: %s/%d\nevent: %s\ndata: %s\n\n", id, rec.Seq, oneLine(string(rec.Kind)), data); err != nil {
 					return
 				}
 			}
@@ -1024,8 +1061,8 @@ func (a *API) eventPage(w http.ResponseWriter, r *http.Request, f store.Filter) 
 	// A drop that names the session is of none itself, so each is asked.
 	events := a.eventsFor(callerOf(r), "sessionEvents")
 	for _, rec := range recs {
-		if events.reads(rec.Data) {
-			evs = append(evs, rec.Data)
+		if data, ok := events.serves(rec.Data); ok {
+			evs = append(evs, data)
 		}
 	}
 	writeJSON(w, http.StatusOK, Page{a.cfg.Store.ID(), evs, next})

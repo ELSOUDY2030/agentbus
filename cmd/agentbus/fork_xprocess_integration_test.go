@@ -28,7 +28,7 @@ func TestXProcWorkspaceFromACopy(t *testing.T) {
 	}
 	x := &xproc{t: t, bin: agentbusBinary(t), serverHome: t.TempDir()}
 	loginFake(t)
-	env := append(ownEnv(t).Environ(), "AGENTBUS_HOME="+x.serverHome)
+	env := append(ownEnv(t).Environ(), usedHome(t, x.serverHome))
 	addr := x.spawn(t, "server", []string{"server", "-listen", "127.0.0.1:0", "-replay=false"}, env, reListening)
 	x.base, x.tok = "http://"+addr, readToken(t, x.serverHome)
 	report := filepath.Join(t.TempDir(), "files.jsonl")

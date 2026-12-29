@@ -27,7 +27,7 @@ func TestEndedTurnClosesItsHold(t *testing.T) {
 	for name, recorded := range map[string]bool{"run.ended recorded": true, "run.ended never arrived": false} {
 		t.Run(name, func(t *testing.T) {
 			e := newOutcomeEnv(t)
-			if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "add a test",
+			if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "add a test",
 				FolderRef: "fld_0123456789abcdef", Machine: testConnector, Isolate: true}, queue.Links{}); err != nil {
 				t.Fatal(err)
 			}

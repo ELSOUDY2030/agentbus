@@ -108,7 +108,7 @@ func sample(p Package, bound map[string]string) agents.Fields {
 		i := p.Inputs.Properties[in]
 		switch {
 		case i.Default != nil:
-			vals[k] = *i.Default
+			vals[k] = i.Default.(string)
 		case len(i.Enum) > 0:
 			vals[k] = i.Enum[0]
 		default:
@@ -212,7 +212,7 @@ func FillAgent(p Package, with map[string]json.RawMessage) (Filled, *Refusal) {
 		}
 		for name, i := range p.Inputs.Properties {
 			if _, given := vals[name]; !given && i.Default != nil {
-				vals[name] = *i.Default
+				vals[name] = i.Default.(string)
 			}
 		}
 	}

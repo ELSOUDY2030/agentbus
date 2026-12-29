@@ -56,7 +56,6 @@ var clockAllowed = map[string]int{
 	"jobs/parts.go":              1, // a part's age, PartsMaxAge (real)
 	"isolation/checkpoints.go":   2, // a checkpoint's time; a temp file's name
 	"isolation/copy.go":          3, // when a copy began, against files' change times
-	"isolation/gitupdate.go":     1, // a temp name
 	"isolation/isolation.go":     1, // the copy's time
 	"isolation/nested.go":        1, // when a snapshot was taken, against change times
 	"isolation/overlay_linux.go": 1, // when a snapshot was taken, against change times
@@ -90,13 +89,12 @@ var clockAllowed = map[string]int{
 	// A limit on an answer from another process: the runner's parent (real).
 	"cmd/agentbus/userns_linux.go": 1,
 	// Waits in control's API: folder, fork and diff waits (likely guesses), polls.
-	"api/api.go":           4, // its default clock; a refused body's read deadline; the stream's ping (a pace)
-	"api/changes.go":       1,
-	"api/harnesses.go":     1,
-	"api/homefiles.go":     1,
-	"api/models.go":        1, // a call to the outside (real)
-	"api/turndiff.go":      2,
-	"api/workspacefork.go": 2,
+	"api/api.go":       4, // its default clock; a refused body's read deadline; the stream's ping (a pace)
+	"api/changes.go":   1,
+	"api/harnesses.go": 1,
+	"api/homefiles.go": 1,
+	"api/models.go":    1, // a call to the outside (real)
+	"api/turndiff.go":  2,
 	// The gateway: its default clock, a call's limit, the relay's dial retry.
 	"gateway/gateway.go": 5,
 	"gateway/relayed.go": 3,

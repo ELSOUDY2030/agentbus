@@ -14,14 +14,17 @@ import (
 type Result struct {
 	// Session is the session the turn ran in. For a turn job it is the job's
 	// own session; a review runs in a session of its own.
-	Session    string   `json:"session,omitempty"`
-	State      string   `json:"state,omitempty"`
-	ExitCode   *int     `json:"exit_code,omitempty"`
-	Stopped    bool     `json:"stopped,omitempty"`
-	Unsettled  bool     `json:"unsettled,omitempty"`
-	Error      string   `json:"error,omitempty"`
-	ModelCalls int      `json:"model_calls,omitempty"`
-	CostUSD    *float64 `json:"cost_usd,omitempty" doc:"The turn's cost, as the turn in the record states it. Absent when it is unknown, never 0 for an unknown cost."`
+	Session   string `json:"session,omitempty"`
+	State     string `json:"state,omitempty"`
+	ExitCode  *int   `json:"exit_code,omitempty"`
+	Stopped   bool   `json:"stopped,omitempty"`
+	Unsettled bool   `json:"unsettled,omitempty"`
+	Error     string `json:"error,omitempty"`
+	// ErrorOf is who wrote Error, as the record's error_of. Absent, as from an
+	// older runner: AgentBus.
+	ErrorOf    json.RawMessage `json:"error_of,omitempty"`
+	ModelCalls int             `json:"model_calls,omitempty"`
+	CostUSD    *float64        `json:"cost_usd,omitempty" doc:"The turn's cost, as the turn in the record states it. Absent when it is unknown, never 0 for an unknown cost."`
 	// Output, OutputBytes, TimedOut and DurationMS, for an exec job: the end
 	// of what the command wrote to stdout and stderr together (at most
 	// MaxCommandOutput bytes, the end kept), all the bytes it wrote, whether
@@ -216,9 +219,9 @@ type UpdateResult struct {
 	// conflict markers for the agent to resolve. The merge is still recorded
 	// (From and To set), so Clean is true.
 	Unresolved []string `json:"unresolved,omitempty"`
-	// Left, on a turn's update: the paths of Unresolved its write left as
-	// they were, each with what it held then (applied.LeftFile). An apply
-	// refuses one that still holds it, as it refuses a file with markers.
+	// Left are the paths of Unresolved its write left as they were, each with
+	// what it held then (applied.LeftFile). An apply refuses one that still
+	// holds it, as it refuses a file with markers.
 	Left []LeftFile `json:"left,omitempty"`
 	// Unmergeable, on a merge that changed nothing: the conflicting files
 	// conflict markers cannot show (binary, a link, removed on one side).
@@ -230,8 +233,9 @@ type UpdateResult struct {
 }
 
 // Clean reports whether the update merged the folder in (From and To set), as
-// against leaving the copy unchanged on a conflict.
-func (u *UpdateResult) Clean() bool { return u != nil && u.To != "" && len(u.Conflicts) == 0 }
+// against leaving the copy unchanged on a conflict. One that finished an earlier
+// update and then met a conflict is clean, with Conflicts too.
+func (u *UpdateResult) Clean() bool { return u != nil && u.To != "" }
 
 // ReadResult reads a job's result. An empty one is the zero Result.
 func ReadResult(raw json.RawMessage) (Result, error) {

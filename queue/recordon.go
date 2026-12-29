@@ -46,8 +46,14 @@ var QueueKinds = []string{KindPutAway}
 // Action is what an on does when it fires. The zero Action delivers the subject
 // turn's reply (a turn.completed on). Queue names the kind of job queued in the
 // workspace of the record event that fired it.
+//
+// Automation is the id of the automation it starts a run of, Name that one's
+// name, and Key the key the run asks with (starts.go).
 type Action struct {
-	Queue string `json:"queue,omitempty"`
+	Queue      string `json:"queue,omitempty"`
+	Automation string `json:"automation,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Key        string `json:"key,omitempty"`
 }
 
 // RecordEvent is one record event an on over the record reads: its id, its seq
@@ -82,7 +88,11 @@ func (q *Queue) RegisterRecordOn(team, kind string, action Action, key string, f
 	}
 	o := On{ID: NewID("on_"), Team: team, Event: kind, Maker: Maker{}, Created: nanos(q.now()), Action: action}
 	err = q.tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO ons(id, team, event, subject, session, maker, idem_key, created, action, cursor) VALUES(?,?,?,'','','{}',?,?,?,?)
+		below, err := q.runsFor(tx, team, Cause{}) // control's own
+		if err != nil {
+			return err
+		}
+		if _, err := makeWork(tx, o.ID, below, `INSERT INTO ons(id, team, event, subject, session, maker, idem_key, created, action, cursor) VALUES(?,?,?,'','','{}',?,?,?,?)
 			ON CONFLICT(team, idem_key) WHERE idem_key != '' DO NOTHING`, o.ID, team, kind, key, o.Created, string(act), from); err != nil {
 			return fmt.Errorf("queue: register on: %w", err)
 		}
@@ -121,7 +131,7 @@ func (q *Queue) FireRecordOns(team string, read RecordReader, where func(ws stri
 		return 0, nil
 	}
 	rows, err := q.db.Query(`SELECT id, event, COALESCE(action, ''), COALESCE(cursor, 0) FROM ons
-		WHERE team = ? AND event NOT IN (?, ?) AND off IS NULL ORDER BY created, id`, team, OnTurnCompleted, OnCommandEnded)
+		WHERE team = ? AND event NOT IN (?, ?, ?) AND off IS NULL ORDER BY created, id`, team, OnTurnCompleted, OnCommandEnded, OnTimer)
 	if err != nil {
 		return 0, fmt.Errorf("queue: list ons: %w", err)
 	}

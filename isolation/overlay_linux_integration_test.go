@@ -44,7 +44,7 @@ func TestOverlayInUserNamespace(t *testing.T) {
 	if major < 5 || (major == 5 && minor < 11) {
 		t.Skip("overlay in a user namespace needs Linux 5.11")
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^(TestOverlayRoundTrip|TestForkOfAnOverlayIsFrozenAtTheCall|TestOverlayWorktreeHasItsOwnRepo|TestOverlayWorktreeSubmoduleGetsNoRepo|TestOverlayNestedWorktreeLeavesThePersonsRepo|TestOverlayTurnGitBelowTheTopStaysOut|TestForkOfAnOverlayKeepsNestedRules|TestOverlayOldCopyCleanedOnLoad|TestOverlayOfACloneHasItsOwnRepo|TestOverlayForkRebuildsAFrozenTop)$", "-test.v", "-test.count=1")
+	cmd := exec.Command(os.Args[0], "-test.run=^(TestOverlayRoundTrip|TestOverlayWorktreeHasItsOwnRepo|TestOverlayWorktreeSubmoduleGetsNoRepo|TestOverlayNestedWorktreeLeavesThePersonsRepo|TestOverlayTurnGitBelowTheTopStaysOut|TestForkOfAnOverlayKeepsNestedRules|TestOverlayOldCopyCleanedOnLoad|TestOverlayOfACloneHasItsOwnRepo|TestOverlayForkRebuildsTheTop)$", "-test.v", "-test.count=1")
 	// The child skips the race exit pause (racetest).
 	cmd.Env = racetest.Env(append(os.Environ(), "AGENTBUS_TEST_USERNS=1"))
 	cmd.SysProcAttr = &syscall.SysProcAttr{
@@ -63,7 +63,7 @@ func TestOverlayInUserNamespace(t *testing.T) {
 		t.Skipf("the user namespace here cannot mount an overlay:\n%s", out)
 	}
 	if err != nil || !strings.Contains(string(out), "--- PASS: TestOverlayRoundTrip") ||
-		!strings.Contains(string(out), "--- PASS: TestForkOfAnOverlayIsFrozenAtTheCall") {
-		t.Fatalf("the round trip and the frozen fork in a user namespace: %v\n%s", err, out)
+		!strings.Contains(string(out), "--- PASS: TestForkOfAnOverlayKeepsNestedRules") {
+		t.Fatalf("the round trip and a fork in a user namespace: %v\n%s", err, out)
 	}
 }

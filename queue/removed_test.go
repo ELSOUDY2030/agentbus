@@ -19,7 +19,7 @@ func TestRemovedRunnerEndsItsSessionsWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := capsRunner(t, q, nil, nil)
-	first := makeJob(t, q, Spec{Harness: "claude", FolderRef: refX, Machine: conA, Isolate: true})
+	first := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA, Isolate: true})
 	j, a, ok, _, err := q.Take(r.ID, lease, LaneInteractive)
 	if err != nil || !ok || j.ID != first.ID {
 		t.Fatalf("take: %v %v", ok, err)
@@ -31,7 +31,7 @@ func TestRemovedRunnerEndsItsSessionsWork(t *testing.T) {
 		Workspace: &Workspace{Kind: WorkspaceCopy, Space: j.ID}}); err != nil {
 		t.Fatal(err)
 	}
-	next := makeJob(t, q, Spec{Harness: "claude", Session: ids.SessionID(first.Session)})
+	next := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(first.Session)})
 	ap, _, err := q.Apply(DefaultTeam, j.Turn)
 	if err != nil {
 		t.Fatalf("apply: %v", err)
@@ -58,7 +58,7 @@ func TestRemovedRunnerEndsItsSessionsWork(t *testing.T) {
 		t.Fatalf("the apply is %s, want it left queued", got.State)
 	}
 	var removed *RunnerRemovedError
-	if _, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Session: ids.SessionID(first.Session), Prompt: "again"}, Links{}); !errors.As(err, &removed) || err.Error() != why {
+	if _, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(first.Session), Prompt: "again"}, Links{}); !errors.As(err, &removed) || err.Error() != why {
 		t.Fatalf("a new turn: %v, want the reason", err)
 	}
 }
@@ -85,7 +85,7 @@ func TestRemovedRunnerEndsWorkQueuedLater(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		first := makeJob(t, q, Spec{Harness: "claude", FolderRef: refX, Machine: conA, Isolate: true})
+		first := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA, Isolate: true})
 		j, a, ok, _, err := q.Take(r.ID, lease, LaneInteractive)
 		if err != nil || !ok || j.ID != first.ID {
 			t.Fatalf("take: %v %v", ok, err)
@@ -104,7 +104,7 @@ func TestRemovedRunnerEndsWorkQueuedLater(t *testing.T) {
 		if _, err := q.End(r.ID, a.ID, 1, fin(j)); err != nil {
 			t.Fatal(err)
 		}
-		next := makeJob(t, q, Spec{Harness: "claude", Session: ids.SessionID(j.Session)})
+		next := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(j.Session)})
 		if got, _, ok, _, err := q.Take(r.ID, lease, LaneInteractive); err != nil || !ok || got.ID != next.ID {
 			t.Fatalf("take next: %v %v", ok, err)
 		}
@@ -122,7 +122,7 @@ func TestRemovedRunnerEndsWorkQueuedLater(t *testing.T) {
 		if _, _, err := q.Accept(r.ID, a.ID, 1, fin(j)); err != nil {
 			t.Fatal(err)
 		}
-		next := makeJob(t, q, Spec{Harness: "claude", Session: ids.SessionID(j.Session)})
+		next := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID(j.Session)})
 		c.add(2 * RunnerFresh)
 		if err := q.RemoveRunner(DefaultTeam, r.MachineID()); err != nil {
 			t.Fatal(err)
@@ -146,7 +146,7 @@ func TestRemovedRunnerMarksQueuedDiscardDue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := makeJob(t, q, Spec{Harness: "claude", FolderRef: refX, Machine: conA, Isolate: true})
+	first := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA, Isolate: true})
 	j, a, ok, _, err := q.Take(r.ID, lease, LaneInteractive)
 	if err != nil || !ok || j.ID != first.ID {
 		t.Fatalf("take: %v %v", ok, err)

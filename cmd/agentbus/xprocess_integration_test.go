@@ -201,7 +201,7 @@ func startServerEnv(t *testing.T, extra []string, harnesses ...string) *xproc {
 			x.agentEnv = append(x.agentEnv, kv)
 		}
 	}
-	env := append(append(ownEnv(t).Environ(), "AGENTBUS_HOME="+x.serverHome), extra...)
+	env := append(append(ownEnv(t).Environ(), usedHome(t, x.serverHome)), extra...)
 	addr, cmd, done := x.spawnProc(t, "server", []string{"server", "-listen", "127.0.0.1:0"}, env, reListening)
 	x.control = &xControl{env: env, cmd: cmd, done: done}
 	x.base = "http://" + addr
@@ -243,7 +243,7 @@ func startServerUpstream(t *testing.T, upstream string, harnesses ...string) *xp
 	// gateway to the vendor: the runner's machine is pointed at the fake too.
 	x := &xproc{t: t, bin: agentbusBinary(t), serverHome: shortHome(t),
 		agentEnv: append(fakeLoginVars(t), "AGENTBUS_TEST_UPSTREAM="+upstream)}
-	env := append(ownEnv(t).Environ(), "AGENTBUS_HOME="+x.serverHome, "AGENTBUS_TEST_UPSTREAM="+upstream)
+	env := append(ownEnv(t).Environ(), usedHome(t, x.serverHome), "AGENTBUS_TEST_UPSTREAM="+upstream)
 	addr := x.spawn(t, "server", []string{"server", "-listen", "127.0.0.1:0"}, env, reListening)
 	x.base = "http://" + addr
 	x.tok = readToken(t, x.serverHome)
@@ -258,7 +258,7 @@ func startServerTwoUpstreams(t *testing.T, anthropic, chatgpt string, harnesses 
 	t.Helper()
 	x := &xproc{t: t, bin: agentbusBinary(t), serverHome: shortHome(t),
 		agentEnv: append(fakeLoginVars(t), "AGENTBUS_TEST_UPSTREAM="+anthropic, "AGENTBUS_TEST_CHATGPT_UPSTREAM="+chatgpt)}
-	env := append(ownEnv(t).Environ(), "AGENTBUS_HOME="+x.serverHome,
+	env := append(ownEnv(t).Environ(), usedHome(t, x.serverHome),
 		"AGENTBUS_TEST_UPSTREAM="+anthropic, "AGENTBUS_TEST_CHATGPT_UPSTREAM="+chatgpt)
 	addr := x.spawn(t, "server", []string{"server", "-listen", "127.0.0.1:0"}, env, reListening)
 	x.base = "http://" + addr

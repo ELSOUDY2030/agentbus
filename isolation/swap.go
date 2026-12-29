@@ -24,7 +24,8 @@ package isolation
 // Both act on names inside open folders, never on a path, so no link above
 // them is followed. A disk without them, or a staging folder on another
 // disk than the copy, gets no update during a turn (ErrNoSwap): there is no
-// fallback to a write that could lose a change.
+// fallback to a write that could lose a change. Between turns nobody else
+// writes, and there the plain rename serves such a disk.
 
 import (
 	"crypto/sha256"

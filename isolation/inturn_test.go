@@ -1573,67 +1573,6 @@ func TestUpdateAfterAnApplyOfAnOlderTurnStartsFromIt(t *testing.T) {
 	}
 }
 
-// A newest merge made before merges kept their base, which control may never
-// have heard of, still stands for the folder as it read it (CodeRabbit,
-// 2026-11-30): taking control's older base kept the merge's a.txt as the
-// session's own work after the folder set it back.
-func TestUpdateAfterAnOlderMergeWithNoBaseStartsFromIt(t *testing.T) {
-	src := t.TempDir()
-	fixture(t, src, map[string]string{"a.txt": "0\n"})
-	b, s := open(t, Copy, src)
-	if !s.hasShadow() {
-		t.Skip("the copy made no shadow repo on this disk")
-	}
-	fixture(t, s.Dir, map[string]string{"c.txt": "ours\n"})
-	if _, err := b.Checkpoint(s, "t1"); err != nil {
-		t.Fatal(err)
-	}
-	fixture(t, src, map[string]string{"a.txt": "1\n"})
-	res, err := b.UpdateFrom(s, "", at(src), true)
-	if err != nil || !res.Clean {
-		t.Fatalf("update: %+v, %v", res, err)
-	}
-	// Make its theirs as an older build did: the message keeps no base.
-	ctx := context.Background()
-	tree, err := s.shadowGit(ctx, "rev-parse", shadowRef(res.Theirs)+"^{tree}")
-	if err != nil {
-		t.Fatal(err)
-	}
-	parent, err := s.shadowGit(ctx, "rev-parse", shadowRef(res.Theirs)+"^")
-	if err != nil {
-		t.Fatal(err)
-	}
-	old, err := s.commitTree(ctx, strings.TrimSpace(string(tree)), "checkpoint theirs", strings.TrimSpace(string(parent)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The merge as its parent, so it stays a checkpoint reachable from HEAD.
-	mtree, err := s.shadowGit(ctx, "rev-parse", shadowRef(res.Merged)+"^{tree}")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ours, err := s.shadowGit(ctx, "rev-parse", shadowRef(res.Merged)+"^1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	merge, err := s.commitTree(ctx, strings.TrimSpace(string(mtree)), "checkpoint "+res.Merged, strings.TrimSpace(string(ours)), old)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdin := "update refs/heads/main " + merge + "\n" + "update " + shadowRef(res.Merged) + " " + merge + "\n" +
-		"update " + shadowRef(res.Theirs) + " " + old + "\n"
-	if err := s.shadowGitStdin(ctx, stdin, "update-ref", "--stdin"); err != nil {
-		t.Fatal(err)
-	}
-	// Control never heard of that merge and still names the copy's base.
-	fixture(t, src, map[string]string{"a.txt": "0\n"})
-	res, err = b.UpdateFrom(s, "", at(src), true)
-	if err != nil || !res.Clean {
-		t.Fatalf("the next update: %+v, %v", res, err)
-	}
-	wantFiles(t, s.Dir, map[string]string{"a.txt": "0\n", "c.txt": "ours\n"})
-}
-
 // A machine whose only git is the tools bundle's runs every in-turn update
 // with it (review round 2026-11-30, P2: two calls ran "git" from PATH, so
 // every update failed there and the agent was told to call again).

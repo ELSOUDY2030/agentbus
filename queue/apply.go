@@ -29,7 +29,14 @@ var ErrApplyBusy = errors.New("queue: an apply of this session has not ended")
 // never nothing.
 var ErrTurnNotEnded = errors.New("queue: a turn of the workspace has not ended")
 
-// notReady is ErrTurnNotEnded when a turn job of ws has not ended, else nil.
+// ErrUnrecorded: the workspace has nothing to apply in the record, but its copy
+// may hold work no turn recorded (UnrecordedWork), which is not nothing either.
+var ErrUnrecorded = errors.New("queue: " + UnrecordedWork)
+
+// notReady says why a workspace the record has nothing to apply for may still
+// have changes: ErrTurnNotEnded when a turn job of ws has not ended,
+// ErrUnrecorded when its copy holds work no turn recorded, the reason of
+// mergeWaits when it may hold an update the record does not, else nil.
 // The caller holds applyMu, under which a turn's outcome and its job's end
 // are one step (Outcome), so a turn is either here or in the record.
 func (q *Queue) notReady(team string, ws ids.WorkspaceID) error {
@@ -41,7 +48,12 @@ func (q *Queue) notReady(team string, ws ids.WorkspaceID) error {
 	if n > 0 {
 		return ErrTurnNotEnded
 	}
-	return nil
+	if rec, err := q.appliedState(ws); err != nil {
+		return err
+	} else if len(rec.Unrecorded) > 0 {
+		return ErrUnrecorded
+	}
+	return q.mergeWaits(team, ws)
 }
 
 // Applies are the apply jobs of turn, newest first.
@@ -208,8 +220,8 @@ func (q *Queue) ApplyWorkspace(team string, ws ids.WorkspaceID, turn string, by 
 		}
 		j, created, err := q.applyLocked(team, head, by)
 		if err == nil && !created && j.Ended != nil {
-			// Every turn in the record is applied already; one not ended
-			// may still change the copy.
+			// Every turn in the record is applied already; what the record
+			// lacks may still be there.
 			if nerr := q.notReady(team, ws); nerr != nil {
 				return Job{}, false, nerr
 			}
@@ -331,14 +343,11 @@ func (q *Queue) planApply(team, turn string, by *By) (plan applyPlan, done Job, 
 	if a, ok := coveringApply(rec, applies, at); ok {
 		return plan, a, true, nil // applied already
 	}
-	// A turn of the workspace that asked to take in the folder and has not
-	// ended: its merges reach the record only at its end, so an apply now
+	// A merge that is in the copy and not in the record yet: an apply now
 	// would be recorded before a merge that may have read the folder
 	// without it (queue/turnupdate.go, #211).
-	if busy, err := q.turnUpdating(team, ws); err != nil {
+	if err := q.mergeWaits(team, ws); err != nil {
 		return plan, Job{}, false, err
-	} else if busy {
-		return plan, Job{}, false, ErrUpdateInTurn
 	}
 	// The applies of turn that ended without applying, for the next one's key.
 	for _, a := range applies {
@@ -451,6 +460,11 @@ func (q *Queue) PreviewBy(team string, wsID ids.WorkspaceID, by *By) (job Job, t
 		return Job{}, "", 0, err
 	}
 	if !has {
+		if busy, err := q.jobsInFlight(team, wsID, `'discard','update','close','remove'`); err != nil {
+			return Job{}, "", 0, err
+		} else if busy {
+			return Job{}, "", 0, ErrApplyBusy
+		}
 		if err := q.notReady(team, wsID); err != nil {
 			return Job{}, "", 0, err
 		}
@@ -475,12 +489,9 @@ func (q *Queue) PreviewBy(team string, wsID ids.WorkspaceID, by *By) (job Job, t
 	}
 	// A preview the API gave up on ended with nobody to read it. Preview jobs
 	// are keyed by the workspace (every session of it shares the one copy).
-	// Check caller liveness and clean up inside the same transaction as the
-	// insert so a revoked caller changes nothing.
+	// Clean up inside the same transaction as the insert, which checks the caller,
+	// so a revoked one changes nothing.
 	job, _, err = q.createAt(team, KindPreview, "", p.spec, p.links, string(wsID), nil, nil, func(tx *sql.Tx) error {
-		if _, err := askLive(tx, team, p.links); err != nil {
-			return err
-		}
 		return dropJobsTx(tx, team, KindPreview, `session = ? AND cancel = 1`, string(wsID))
 	}, nil)
 	return job, turn, applies, err
@@ -707,6 +718,7 @@ func (q *Queue) dropJobs(team, kind, where string, arg any) error {
 func dropJobsTx(tx *sql.Tx, team, kind, where string, arg any) error {
 	jobs := `SELECT id FROM jobs WHERE team = ? AND kind = '` + kind + `' AND ended IS NOT NULL AND ` + where
 	for _, del := range []string{
+		`DELETE FROM carries WHERE id IN (` + jobs + `)`,
 		`DELETE FROM attempt_events WHERE attempt IN (SELECT id FROM attempts WHERE job IN (` + jobs + `))`,
 		`DELETE FROM attempts WHERE job IN (` + jobs + `)`,
 		`DELETE FROM jobs WHERE id IN (` + jobs + `)`,

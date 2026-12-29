@@ -118,7 +118,7 @@ func (l *lifeRig) session(ws ids.WorkspaceID) string {
 // turn queues a turn of session in ws on r's machine.
 func (l *lifeRig) turn(r queue.Runner, ws ids.WorkspaceID, session string, more ...func(*queue.Spec)) queue.Job {
 	l.t.Helper()
-	sp := queue.Spec{Harness: "claude", FolderRef: lifeRef, Machine: r.MachineID(), Isolate: true, Workspace: ws, Session: ids.SessionID(session), Prompt: "hi"}
+	sp := queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: lifeRef, Machine: r.MachineID(), Isolate: true, Workspace: ws, Session: ids.SessionID(session), Prompt: "hi"}
 	for _, f := range more {
 		f(&sp)
 	}
@@ -384,7 +384,7 @@ func TestAgentRemovalGoesToEachMachine(t *testing.T) {
 func TestARevokedKeyTakesTheHomesBelowIt(t *testing.T) {
 	l := newLifeRig(t)
 	r := l.machine()
-	k, _, err := l.q.CreateKey(queue.DefaultTeam, "maker", false, policy.Spec{}, "", "h-maker", l.clock())
+	k, _, err := l.q.CreateKey(queue.DefaultTeam, "maker", false, policy.Spec{}, nil, "h-maker", l.clock())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,9 +399,9 @@ func TestARevokedKeyTakesTheHomesBelowIt(t *testing.T) {
 		})
 		return ag.ID
 	}
-	one, two := mk(l.saved.As(k.ID, nil), "One"), mk(l.saved.As(k.ID, nil), "Two")
-	beside := mk(l.saved.As("", nil), "Beside")
-	if _, err := l.q.RevokeKey(queue.DefaultTeam, k.ID, l.clock()); err != nil {
+	one, two := mk(l.saved.As(queue.PersonBy(queue.Cause{}, k.ID, ""), nil), "One"), mk(l.saved.As(queue.PersonBy(queue.Cause{}, k.ID, ""), nil), "Two")
+	beside := mk(l.saved.As(nil, nil), "Beside")
+	if _, err := l.q.RevokeKey(queue.DefaultTeam, k.ID); err != nil {
 		t.Fatal(err)
 	}
 	l.catchUp()
@@ -575,11 +575,11 @@ func TestOnlyTheKeysEndRemovesAnAgentsHome(t *testing.T) {
 	if _, err := l.saved.Update(kept.ID, agents.Fields{Name: "Kept two", Harness: "claude", Access: agents.Subscription}); err != nil {
 		t.Fatal(err)
 	}
-	k, _, err := l.q.CreateKey(queue.DefaultTeam, "script", false, policy.Spec{}, "", "h-script", l.clock())
+	k, _, err := l.q.CreateKey(queue.DefaultTeam, "script", false, policy.Spec{}, nil, "h-script", l.clock())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.q.RevokeKey(queue.DefaultTeam, k.ID, l.clock()); err != nil {
+	if _, err := l.q.RevokeKey(queue.DefaultTeam, k.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.saved.Remove(gone.ID); err != nil {

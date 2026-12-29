@@ -57,6 +57,10 @@ type PutAwaySetting func() bool
 // was queued, and that brake holds. Without it no put-away goes.
 func (q *Queue) ReadPutAwayWith(r PutAwaySetting) { q.putAwayOn = r }
 
+// UnrecordedWork says a copy holds work no turn has recorded
+// (applied.State.Unrecorded), to whoever would apply it or put it away.
+const UnrecordedWork = "the copy may hold work no turn recorded, such as a command's or a lost turn's. The next turn records it"
+
 // Why a put-away kept its copy.
 const (
 	KeptBusy      = "other work of the workspace is waiting or running"
@@ -64,8 +68,12 @@ const (
 	KeptOff       = "putting copies away is off in the settings"
 	KeptUsed      = "the workspace was used after the event that queued this"
 	KeptUnapplied = "the workspace holds work that is not applied or discarded"
-	KeptNoCopy    = "the workspace has no copy to put away"
-	KeptNoRecord  = "the record could not be read, so the copy stays"
+	// KeptUnrecorded: a turn's changes could not be kept, no turn has started
+	// since a command ended, or either was lost with its runner. A lost command
+	// keeps the copy until a discard or a close, since nothing says it stopped.
+	KeptUnrecorded = UnrecordedWork + "; if the copy is kept after that too, a command was lost and may still run: discard or close the workspace"
+	KeptNoCopy     = "the workspace has no copy to put away"
+	KeptNoRecord   = "the record could not be read, so the copy stays"
 )
 
 // putAwaysDue is the FROM and WHERE of the put-aways due now for team ? and
@@ -191,7 +199,7 @@ func (q *Queue) putAwayWhy(tx *sql.Tx, team, id string, ws ids.WorkspaceID, fork
 		return KeptNoRecord, nil
 	}
 	if len(st.Unrecorded) > 0 {
-		return KeptUnapplied, nil
+		return KeptUnrecorded, nil
 	}
 	if fork {
 		// A workspace made from another's copy is never applied: its changes

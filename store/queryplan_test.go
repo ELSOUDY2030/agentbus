@@ -57,6 +57,19 @@ func TestHotReadsUseTheirIndexes(t *testing.T) {
 		// restarts' one run.ended per hold, under the write lock.
 		{"run.ended of a hold", runEndedOfHoldSQL, []any{"s", "h"}, []string{"INDEX events_session_kind (session=? AND kind=?)"}, ""},
 		{"EventByID", eventByIDSQL, []any{"", "", "x"}, []string{"INDEX events_id (session=? AND turn=? AND <expr>=?)"}, ""},
+		// A run of an automation and each of its steps, read at every event of it.
+		// What a start of control reads of all runs: the open ones.
+		{"OpenRuns", leftRunsSQL, []any{0, 0, -1}, []string{"SEARCH l USING COVERING INDEX left_runs_ended (ended=? AND seq>?)", "SEARCH e USING INTEGER PRIMARY KEY (rowid=?)"}, ""},
+		// What a stop of a run reads, and the end of each run writes, in the queue's one writer.
+		{"OpenRunsBelow", openRunsBelowSQL, []any{"ar_x"}, []string{"SEARCH b USING PRIMARY KEY (above=?)", "SEARCH e USING INTEGER PRIMARY KEY (rowid=?)"}, ""},
+		{"a run's end", endBelowSQL, []any{"ar_x"}, []string{"INDEX runs_below_seq (seq=?)", "SEARCH left_runs USING"}, ""},
+		// A page of automations, of runs and of turns, one read each: by the name's
+		// own runs, and each end and title by its id.
+		{"LastRuns", lastRunsSQL, []any{`["a"]`}, []string{"SEARCH s USING INTEGER PRIMARY KEY (rowid=?)", "SEARCH events USING INDEX events_automation_run (<expr>=?)", "SEARCH e USING INDEX events_id (session=? AND turn=? AND <expr>=?)"}, ""},
+		{"RunPage", runPageSQL(false), []any{9}, []string{"SEARCH s USING INDEX events_kind (kind=? AND seq<?)", "SEARCH e USING INDEX events_id (session=? AND turn=? AND <expr>=?)"}, ""},
+		{"RunPage of one", runPageSQL(true), []any{9, "a"}, []string{"SEARCH s USING INDEX events_automation_run (<expr>=? AND seq<?)", "SEARCH e USING INDEX events_id (session=? AND turn=? AND <expr>=?)"}, ""},
+		{"RunTitles", runTitlesSQL, []any{`["ar_x"]`}, []string{"SEARCH s USING INDEX events_id (session=? AND turn=? AND <expr>=?)", "SEARCH a USING INDEX events_id (session=? AND turn=? AND <expr>=?)"}, ""},
+		{"EventsByID", eventsByIDsSQL(2), []any{"x", "y"}, []string{"INDEX events_id (session=? AND turn=? AND <expr>=?)"}, ""},
 		{"WorkspaceOutcome", workspaceOutcomeSQL, []any{"ws", "x"}, []string{"INDEX events_workspace"}, ""},
 		{"copyEnds", copyEndsSQL, []any{"s"},
 			[]string{"INDEX events_session_kind (session=? AND kind=?)", "INDEX events_workspace (<expr>=? AND kind=? AND rowid>?)"}, ""},
@@ -68,6 +81,8 @@ func TestHotReadsUseTheirIndexes(t *testing.T) {
 		// number by events_turn_started, each covering, not row by row.
 		{"Turns", turnsSQL(session), []any{9, 9, 9, 9, "s", 101, 9},
 			[]string{"COVERING INDEX events_turn_started (session=?)", "COVERING INDEX events_turn_kind (session=? AND turn=? AND kind=? AND rowid<?)"}, ""},
+		// A page's machines: each turn's turn.taken, one search a turn.
+		{"Turns' machines", turnMachinesSQL, []any{`[["s","t"]]`}, []string{"INDEX events_turn_kind (session=? AND turn=? AND kind=?)"}, ""},
 		// A page's totals: each turn's own events of four kinds, never its
 		// session's (2026-12-08).
 		{"Turns' totals", turnTotalsSQL(2), []any{"s", "t1", "s", "t2", 9, 9},
@@ -99,6 +114,9 @@ func TestHotReadsUseTheirIndexes(t *testing.T) {
 				if !strings.Contains(all, w) {
 					t.Errorf("plan lacks %q:\n%s", w, all)
 				}
+			}
+			if strings.Contains(all, "TEMP B-TREE") && c.name == "RunPage of one" {
+				t.Errorf("a page of runs is sorted: %s", all)
 			}
 			for _, step := range plan {
 				if tableScan.MatchString(step) && step != c.scan {

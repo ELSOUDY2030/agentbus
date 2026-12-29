@@ -17,7 +17,7 @@ import (
 // gives it and its continue.
 func (e *retryEnv) unreachedTurn(t *testing.T) (failed, cont queue.Job) {
 	t.Helper()
-	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "build it"}, queue.Links{}); err != nil {
+	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "build it"}, queue.Links{}); err != nil {
 		t.Fatal(err)
 	}
 	failed = e.run(t, agentFailed, e.unreached(t))
@@ -41,7 +41,7 @@ func (e *retryEnv) continueOf(t *testing.T, failed queue.Job) queue.Job {
 // send makes a turn in session, as the person's message does.
 func (e *retryEnv) send(t *testing.T, session, prompt string) queue.Job {
 	t.Helper()
-	j, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: prompt, Session: ids.SessionID(session)}, queue.Links{})
+	j, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: prompt, Session: ids.SessionID(session)}, queue.Links{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestStopOfTheFailedTurnDropsItsContinue(t *testing.T) {
 // job ends with that turn, so the turn still gets its continue.
 func TestContinueMadeWhenTheWaitingMessageWasGivenAsANote(t *testing.T) {
 	e := newRetryEnv(t)
-	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Prompt: "build it"}, queue.Links{}); err != nil {
+	if _, _, err := e.q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "build it"}, queue.Links{}); err != nil {
 		t.Fatal(err)
 	}
 	j, a, ok, _, err := e.q.Take(e.r.ID, time.Minute, queue.LaneInteractive)
@@ -171,7 +171,7 @@ func TestContinueMadeWhenTheWaitingMessageWasGivenAsANote(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.send(t, j.Session, "and test it")
-	notes, err := e.q.AttemptNotes(e.r.ID, a.ID, a.Number, true)
+	notes, err := e.q.AttemptNotes(e.r.ID, a.ID, a.Number)
 	if err != nil || len(notes) != 1 {
 		t.Fatalf("notes %+v %v, want the message", notes, err)
 	}

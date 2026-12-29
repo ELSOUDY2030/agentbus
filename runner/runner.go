@@ -976,14 +976,10 @@ type attempt struct {
 	// (Direct) has no space: AgentBus keeps no record of what its turns
 	// change. session is the turn's session once it started. ref is the
 	// folder reference of a session's first job, for the record.
-	folder string
-	ref    string
-	ws     *queue.Workspace
-	space  *isolation.Space
-	// running is the turn's copy once its child has started, for the
-	// checkpoints control asks of it while it runs (checkpointsAsked). Nil
-	// before, and for a turn in a folder as it is.
-	running atomic.Pointer[isolation.Space]
+	folder  string
+	ref     string
+	ws      *queue.Workspace
+	space   *isolation.Space
 	start   string
 	session string
 
@@ -1072,7 +1068,7 @@ func failNotKept(f *queue.Finish, message string) {
 	}
 	res, _ := queue.ReadResult(f.Result)
 	res.State = "failed"
-	res.Error = message
+	res.Error, res.ErrorOf = message, nil
 	f.Status, f.Reason, f.Result = queue.Failed, ReasonChangesNotKept, mustJSON(res)
 }
 
@@ -1085,26 +1081,21 @@ func (e *localError) Unwrap() error { return e.err }
 
 func localErr(err error) error { return &localError{err} }
 
-// copyHolder is one attempt in a copy's line (holdCopy): its job's kind, and
-// a channel closed when it lets go.
+// copyHolder is one attempt in a copy's line (holdCopy): its job, and a channel
+// closed when it lets go.
 type copyHolder struct {
-	kind string
+	job  queue.Job
 	done chan struct{}
 }
 
 // waitsFor is the one rule of who goes ahead of whom in a copy. Every attempt
 // waits for every earlier attempt in its copy, a turn or command control
-// declared lost whose process has not stopped yet among them. There is one
-// exception, and only one: a turn (the person's or delegated) passes an
-// earlier command (run_command), as control lets a turn run beside one
-// (queue: a command stands in the workspace's lane as delegated work). A
+// declared lost whose process has not stopped yet among them. The one exception
+// is control's own (queue.Passes): a turn passes an earlier command. A
 // command, a discard, an update, a close, a put-away, and any kind added
 // later wait for everything earlier.
 func (h *copyHolder) waitsFor(earlier *copyHolder) bool {
-	if h.kind == queue.KindTurn && earlier.kind == queue.KindExec {
-		return false
-	}
-	return true
+	return !queue.Passes(h.job, earlier.job)
 }
 
 // holdCopy puts at in its copy's line, waits for every earlier attempt there
@@ -1124,7 +1115,7 @@ func (r *Runner) holdCopy(ctx context.Context, at *attempt) (release func(), ok 
 	if key.IsZero() {
 		return func() {}, true
 	}
-	me, ahead := r.joinLine(key, at.job.Kind)
+	me, ahead := r.joinLine(key, at.job)
 	at.copyHeld = me
 	if len(ahead) > 0 {
 		r.cfg.Logf("job %s attempt %d: waits for %d attempt(s) before it in its copy", at.job.ID, at.a.Number, len(ahead))
@@ -1136,14 +1127,14 @@ func (r *Runner) holdCopy(ctx context.Context, at *attempt) (release func(), ok 
 // everything before it, and that everything after waits for, until release. It
 // says false, holding nothing, when stale closed or ctx ended first.
 func (r *Runner) waitForCopy(ctx context.Context, key workspace.CopyKey, stale <-chan struct{}) (release func(), ok bool) {
-	me, ahead := r.joinLine(key, holdClear)
+	me, ahead := r.joinLine(key, queue.Job{Kind: holdClear})
 	return r.waitLine(ctx, key, me, ahead, stale)
 }
 
-// joinLine puts an attempt of kind at the end of the line of the copy key, and
+// joinLine puts an attempt of job at the end of the line of the copy key, and
 // answers its place and the places it waits for (waitsFor).
-func (r *Runner) joinLine(key workspace.CopyKey, kind string) (me *copyHolder, ahead []*copyHolder) {
-	me = &copyHolder{kind: kind, done: make(chan struct{})}
+func (r *Runner) joinLine(key workspace.CopyKey, job queue.Job) (me *copyHolder, ahead []*copyHolder) {
+	me = &copyHolder{job: job, done: make(chan struct{})}
 	r.copiesMu.Lock()
 	defer r.copiesMu.Unlock()
 	if r.copies == nil {
@@ -1220,7 +1211,7 @@ func (r *Runner) tryHoldCopy(key workspace.CopyKey) (release func(), ok bool) {
 	if r.copies == nil {
 		r.copies = map[workspace.CopyKey][]*copyHolder{}
 	}
-	me := &copyHolder{kind: holdClear, done: make(chan struct{})}
+	me := &copyHolder{job: queue.Job{Kind: holdClear}, done: make(chan struct{})}
 	r.copies[key] = []*copyHolder{me}
 	return func() { r.leaveCopy(key, me) }, true
 }
@@ -1564,9 +1555,14 @@ func (r *Runner) shrinkBatch(size int) {
 // addChanges puts what the job changed in its copy into f's result, and for
 // a session's first job the session and its workspace, so the session's
 // later jobs come to this runner. A turn in a folder used as it is (Direct)
-// records no changes: they went straight into the folder.
+// records no changes: they went straight into the folder. Nor does a command a
+// turn handed over (queue.HandedOver): turns run beside it, and only they write
+// down the copy.
 func (at *attempt) addChanges(ctx context.Context, f *queue.Finish) (answered bool) {
 	defer at.claim(f)
+	if queue.HandedOver(at.job) {
+		return true
+	}
 	if at.space == nil {
 		if at.spaceLost {
 			notKept(f, "its copy is gone")
@@ -1640,7 +1636,7 @@ func (at *attempt) addChanges(ctx context.Context, f *queue.Finish) (answered bo
 // localChanges works out, once, what the job changed in its copy: on this
 // machine only, so before anything waits for control.
 func (at *attempt) localChanges() {
-	if at.space == nil || at.endChanges != nil {
+	if at.space == nil || at.endChanges != nil || queue.HandedOver(at.job) {
 		return
 	}
 	c, ok := at.changes()
@@ -1693,14 +1689,6 @@ func (at *attempt) changes() (workspace.Changes, bool) {
 func (at *attempt) heartbeats(ctx context.Context, done <-chan struct{}) {
 	t := time.NewTicker(at.r.heartbeat)
 	defer t.Stop()
-	// A checkpoint control asks for is taken off this loop (takeCheckpoint),
-	// so a slow one never holds up a heartbeat or a cancel. taking are the
-	// asks being taken or answered and not yet sent; results brings each
-	// answer, which goes out with a heartbeat sent at once, and again with the
-	// next one if that heartbeat fails.
-	taking := map[string]bool{}
-	results := make(chan queue.CheckpointTaken)
-	var answers []queue.CheckpointTaken
 	local := localRuns{}
 	defer local.end()
 	for {
@@ -1710,24 +1698,12 @@ func (at *attempt) heartbeats(ctx context.Context, done <-chan struct{}) {
 		case <-at.stale:
 			return
 		case <-t.C:
-		case a := <-results:
-			answers = append(answers, a)
 		}
 		var b jobs.AttemptBeat
 		var e jobs.JobError
-		status, err := at.post(ctx, "heartbeat", jobs.AttemptCall{Number: at.a.Number, Checkpoints: answers}, &b, &e)
+		status, err := at.post(ctx, "heartbeat", jobs.AttemptCall{Number: at.a.Number}, &b, &e)
 		switch {
 		case err == nil && status == http.StatusOK:
-			// Control holds the answers sent: it asks for those no more.
-			for _, a := range answers {
-				delete(taking, a.ID)
-			}
-			answers = nil
-			for _, ask := range b.Checkpoints {
-				if !taking[ask.ID] && at.takeCheckpoint(ask, results, done) {
-					taking[ask.ID] = true
-				}
-			}
 			if b.Cancel {
 				at.cancelOnce.Do(func() { close(at.cancel) })
 			}
@@ -1740,36 +1716,6 @@ func (at *attempt) heartbeats(ctx context.Context, done <-chan struct{}) {
 		}
 	}
 }
-
-// takeCheckpoint records the running turn's copy for a fork control asked
-// for (queue/checkpoints.go, isolation.Freeze) on a goroutine of its own, and
-// sends how it went to results. Before the turn's child starts it takes none
-// and answers false, so the ask comes again on a later heartbeat and the
-// answer is never of a copy the turn has not begun in.
-func (at *attempt) takeCheckpoint(ask queue.CheckpointAsk, results chan<- queue.CheckpointTaken, done <-chan struct{}) bool {
-	s := at.running.Load()
-	if s == nil {
-		return false
-	}
-	go func() {
-		out := queue.CheckpointTaken{ID: ask.ID}
-		if name, err := freeze(s, ask.Name); err != nil {
-			at.r.cfg.Logf("job %s: the checkpoint control asked for could not be taken: %s", at.job.ID, err)
-			out.Error = checkpointFailed
-		} else {
-			out.Checkpoint = name
-		}
-		select {
-		case results <- out:
-		case <-done:
-		case <-at.stale:
-		}
-	}()
-	return true
-}
-
-// checkpointFailed: the copy could not be recorded when control asked.
-const checkpointFailed = "the turn's copy could not be recorded"
 
 // holdUntil waits until something is at path, or ctx ends: a test hook's
 // hold (StartHold, ProbeHold), which the test lets go by writing the file.
@@ -2058,9 +2004,6 @@ func (r *Runner) work(ctx context.Context, job queue.Job, a queue.Attempt) {
 		return
 	}
 	at.session = turn.Session
-	if at.space != nil {
-		at.running.Store(at.space)
-	}
 	at.event("turn.created", map[string]any{"session": turn.Session, "turn": turn.ID})
 	at.flush(ctx)
 	// The turn's record reaches control while it runs (record.go).
@@ -2245,7 +2188,13 @@ func (r *Runner) request(ctx context.Context, at *attempt) run.Request {
 		req.Origin = &event.Origin{Kind: event.OriginRetry, Session: at.job.Session, Turn: l.Retry.Of}
 	case l.ResultOf != nil:
 		req.Origin = &event.Origin{Kind: event.OriginResult, Session: l.ResultOf.Session, Turn: l.ResultOf.Turn,
-			TurnKind: l.ResultOf.Kind, Agent: l.ResultOf.Agent, ReplyTo: l.ResultOf.ReplyTo}
+			TurnKind: l.ResultOf.Kind, Agent: l.ResultOf.Agent, ReplyTo: l.ResultOf.ReplyTo,
+			Automation: l.ResultOf.Automation, Run: l.ResultOf.Run}
+	case l.Fired != nil:
+		req.Origin = &event.Origin{Kind: event.OriginOn, On: l.Fired.On, Due: &l.Fired.Due}
+	case l.Step != nil:
+		req.Origin = event.StepOrigin(l.Step.Automation, l.Step.Run, l.Step.Step, l.AskedIn(), l.AskedBy())
+		req.AskedApart = sp.Asked
 	case l.Chain != nil && l.Chain.By != "":
 		req.Origin = &event.Origin{Kind: event.OriginAsked, Session: l.Chain.BySession, Turn: l.Chain.By}
 		req.AskedApart = sp.Asked
@@ -2719,7 +2668,8 @@ func (r *Runner) discardWork(at *attempt) queue.Finish {
 // path), so it can read the folder for the "theirs" side; a copy and folder on
 // different machines are refused for now. A clean merge publishes the folder's
 // current state (the new apply baseline) and the merge as changesets and answers
-// them; a conflict answers the files and changes nothing. The person's folder is
+// them; a conflict answers the files and changes nothing. An earlier update
+// control has not heard of is told with it (together). The person's folder is
 // only read, never written. Control records workspace.updated from the finish.
 func (r *Runner) updateWork(ctx context.Context, at *attempt) queue.Finish {
 	ctx, stop := attemptContext(ctx, at)
@@ -2778,6 +2728,23 @@ func (r *Runner) updateWork(ctx context.Context, at *attempt) queue.Finish {
 			return refuse(folderUnknown, http.StatusBadRequest)
 		}
 	}
+	if r.cfg.BlobSink == nil {
+		return refuse("this runner has no store to save the merge, so nothing was updated", http.StatusInternalServerError)
+	}
+	// The copy as control knows it, read before the merge: every update made
+	// after it is one control has not heard of.
+	from, err := headOf(b, s, at.job)
+	if err != nil {
+		return refuse("the copy could not be read, so nothing was updated", http.StatusInternalServerError)
+	}
+	// begun ends an update that failed with a merge in the copy, or maybe one:
+	// not with ReasonSetup, so control applies nothing until a later update or
+	// turn has told of it (queue, mergeUnrecordedSQL).
+	begun := func(msg string) queue.Finish {
+		f := refuse(msg+finishedLater, http.StatusInternalServerError)
+		f.Reason = ""
+		return f
+	}
 	res, err := b.UpdateFrom(s, sp.Restore, paths, sp.Merge)
 	if err != nil {
 		if errors.Is(err, isolation.ErrNoUpdate) {
@@ -2786,52 +2753,42 @@ func (r *Runner) updateWork(ctx context.Context, at *attempt) queue.Finish {
 		if errors.Is(err, isolation.ErrNoFolder) {
 			return refuse(folderUnknown, http.StatusBadRequest)
 		}
-		if errors.Is(err, isolation.ErrRepoInTheWay) {
-			return refuse(err.Error(), http.StatusConflict)
+		why := "the folder could not be merged into the copy, so nothing was updated"
+		if errors.Is(err, isolation.ErrTooManyTaken) {
+			why = err.Error()
 		}
-		if ctx.Err() != nil {
-			return refuse("the update was stopped; nothing was changed", http.StatusConflict)
+		if ups, uerr := isolation.UpdatesBetween(s, from, ""); uerr != nil {
+			return begun("the update did not finish. ")
+		} else if len(ups) > 0 && errors.Is(err, isolation.ErrTooManyTaken) {
+			return begun(why + ". An earlier update is in the copy and not recorded. ")
+		} else if len(ups) > 0 {
+			return begun("the update did not finish. ")
 		}
-		return refuse("the folder could not be merged into the copy, so nothing was updated", http.StatusInternalServerError)
+		return refuse(why, http.StatusInternalServerError)
 	}
-	if !res.Clean {
-		// A real conflict: nothing changed. Finished, with the files, so control
-		// records workspace.updated(result conflict) and the person can ask the
-		// agent to resolve them.
-		return queue.Finish{Status: queue.Finished,
-			Result: mustJSON(queue.Result{Update: &queue.UpdateResult{Conflicts: res.Conflicts, Unmergeable: res.Unmergeable}})}
-	}
-	// Publish the folder's current state (the new apply baseline) and the merge as
-	// changesets, so an apply reads them from the store by blob. UpdateFrom has
-	// already advanced the copy to the merge; if a publish fails (or the runner
-	// has no store), the merge is not recorded, so the copy must go back to its
-	// pre-update head, or a later turn would checkpoint an unrecorded merge and a
-	// later apply could write the folder's imported content wrongly.
-	undo := func(msg string) queue.Finish {
-		if res.PriorHead != "" {
-			if err := b.RollbackUpdate(s, res.PriorHead); err != nil {
-				// The copy could not be reset to its pre-update state, so it may hold
-				// the merge control is not recording. Say so rather than report a plain
-				// failure: a later turn must not reuse a copy in an unknown state.
-				return refuse("the folder could not be merged and the copy could not be reset; discard this session's changes before continuing", http.StatusInternalServerError)
-			}
-		}
-		return refuse(msg, http.StatusInternalServerError)
-	}
-	fromCS, err := r.publish(ctx, s, res.Theirs)
+	// What the copy's private git says was taken in since: this merge, and any
+	// earlier one that stopped part way or whose job's end never reached control.
+	ups, err := isolation.UpdatesBetween(s, from, "")
 	if err != nil {
-		return undo("the merge could not be saved, so nothing was updated")
+		return begun("the update could not be read back. ")
 	}
-	toCS, err := r.publish(ctx, s, res.Merged)
-	if err != nil {
-		return undo("the merge could not be saved, so nothing was updated")
+	up := queue.UpdateResult{}
+	if len(ups) > 0 {
+		// Published as changesets, so an apply reads them from the store by
+		// blob. One that cannot be is in the copy still, and told later.
+		if up, err = r.publishUpdate(ctx, s, together(ups)); err != nil {
+			return begun("the merge is in the copy but could not be saved for an apply. ")
+		}
 	}
-	if fromCS == "" || toCS == "" {
-		return undo("this runner has no store to save the merge, so nothing was updated")
-	}
-	return queue.Finish{Status: queue.Finished, Result: mustJSON(queue.Result{Update: &queue.UpdateResult{
-		From: fromCS, To: toCS, TheirsCheckpoint: res.Theirs, MergedCheckpoint: res.Merged, Unresolved: res.Unresolved}})}
+	// A real conflict took nothing in: control records the files, so the person
+	// can ask the agent to resolve them.
+	up.Conflicts, up.Unmergeable = res.Conflicts, res.Unmergeable
+	return queue.Finish{Status: queue.Finished, Result: mustJSON(queue.Result{Update: &up})}
 }
+
+// finishedLater ends the reason of an update that may have begun: it is never
+// undone (isolation, mergeFolder).
+const finishedLater = "Update again or send a turn, which finishes and records it: nothing can be applied before that"
 
 // isolate opens a session's first job's copy with b, and its turn starts
 // from the copy's first checkpoint. The copy stops being made when ctx ends.
@@ -2947,23 +2904,32 @@ func (r *Runner) checkpointStart(at *attempt) *queue.Result {
 		r.cfg.Logf("the copy for job %s could not be mounted again: %s", at.job.ID, err)
 		return &queue.Result{Refused: "the workspace could not be read"}
 	}
-	list, err := b.Checkpoints(at.space)
-	if err != nil {
+	var err error
+	if at.start, err = headOf(b, at.space, at.job); err != nil {
 		return &queue.Result{Refused: "the workspace could not be read"}
-	}
-	at.start = isolation.Base
-	if w := at.job.Workspace; w != nil && w.DiffFrom != "" {
-		for _, c := range list {
-			if c.Name == w.DiffFrom {
-				at.start = c.Name
-			}
-		}
 	}
 	// An update a turn left part way is finished before this one starts.
 	if why := at.finishPartWay(); why != "" {
 		return &queue.Result{Refused: why}
 	}
 	return nil
+}
+
+// headOf is the checkpoint of s that control knows the copy at, as job j was
+// handed out: Base when it knows none the copy has.
+func headOf(b isolation.Backend, s *isolation.Space, j queue.Job) (string, error) {
+	list, err := b.Checkpoints(s)
+	if err != nil {
+		return "", err
+	}
+	if w := j.Workspace; w != nil && w.DiffFrom != "" {
+		for _, c := range list {
+			if c.Name == w.DiffFrom {
+				return c.Name, nil
+			}
+		}
+	}
+	return isolation.Base, nil
 }
 
 // remount mounts again the copy that holds folder, when folder is in a copy
@@ -3081,6 +3047,9 @@ wait:
 	if list, err := r.cfg.Store.Turns(store.TurnQuery{Session: turn.Session, Turn: turn.ID, Limit: 1}); err == nil && len(list.Turns) > 0 {
 		t := list.Turns[0]
 		res.State, res.Error, res.ModelCalls, res.CostUSD = t.State, t.Error, t.ModelCalls, t.CostUSD
+		if t.ErrorOf != nil {
+			res.ErrorOf = mustJSON(t.ErrorOf)
+		}
 	}
 	// A harness with no model: its result is its output's end and its exit
 	// code, as a command's was. How long it ran is the record's, from the
@@ -3092,7 +3061,7 @@ wait:
 		noModel = true
 		res.Output, res.OutputBytes = end.Output, end.OutputBytes
 		// Its error line is its own stderr, already at the end of its output.
-		res.Error = ""
+		res.Error, res.ErrorOf = "", nil
 	}
 	res.TimedOut = timedOut
 	// The turn's reply is not copied into the result: it lives once in the
@@ -3317,10 +3286,6 @@ func askFailed(err error) string {
 	}
 	return "control could not be asked"
 }
-
-// freeze is isolation.Freeze, which a test may hold up to see that a slow
-// checkpoint holds nothing else up.
-var freeze = isolation.Freeze
 
 // pick is isolation.Pick: how a new copy of a folder is made. A test that
 // needs what only the copy backend does (a discard, an update) on every

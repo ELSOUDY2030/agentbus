@@ -61,11 +61,14 @@ own policy takes away. Made with no policy, it may do all of it.
 the root key to the one that acts, lets it. So a key is never wider than the key
 above it, whatever its own policy says. AgentBus also refuses to make a key, or
 change one, with a line the keys above do not cover. A key may narrow itself,
-never widen itself. A key above it may give back what it took away.
+never widen itself. A key above it may give back what it took away. A key ends
+itself and those below it, never one above or beside it. The same holds for what
+belongs to a key: an agent, an automation or an on is changed or removed with a
+key it belongs to, or one above it.
 
 **A turn acts with one key: its agent's.** Whoever asks is checked once, when
-they ask: may their key start that agent. After that the key that asked is a
-name in the record, and nothing decides by it. So a narrow key that may start an
+they ask: may their key start that agent. After that no line of the key that
+asked decides anything. Only its end does (see Revoking a key). So a narrow key that may start an
 agent gets work done that it could not do itself: let it start only agents you
 would trust it with. A reply that comes back, and a retry, are not asked again.
 A trigger asks with its own key each time it fires.
@@ -80,7 +83,7 @@ agent as you make it, and a Copy agent as you make it, whose key has the lines
 
 | | An API key | A Direct agent's turn | A Copy agent's turn |
 |---|---|---|---|
-| Start turns and ask agents | yes | yes, in its own session and those below it | the same |
+| Start turns and ask agents | yes | yes, in its own session and those that belong to its key | the same |
 | Read sessions, turns, changes and costs | all | all | all |
 | Stop turns, rename sessions, watch a session, remove a trigger | yes | yes | yes, in any session |
 | Open sessions, make copies, have replies delivered, update, discard or close a copy | yes | yes | only in its own copy and the copies its session made |
@@ -103,10 +106,10 @@ folders. That holds whatever its key says.
 
 **An agent can ask a stronger agent.** A turn acts with the key of the agent that
 runs it, not of the one that asked. So a Copy agent that may start your Direct
-agent, or a tool by its own name such as `claude`, can have it do what the Copy
-agent may not: make a key, or apply. The asked turn works in a copy then, which
-does not narrow its key. Before 0.7.4 the copy's mode did. To stop it, forbid the
-start: `forbid startTurn on Agent::**`, except the agents it may ask.
+agent can have it do what the Copy agent may not: make a key, or apply. The asked
+turn works in a copy then, which does not narrow its key. Before 0.7.4 the copy's
+mode did. To stop it, forbid the start: `forbid startTurn on Agent::**`, except
+the agents it may ask.
 
 A turn never gets an API key from AgentBus. It gets a token of its own.
 
@@ -157,29 +160,47 @@ agent's turn makes, a key or another agent, is below that agent's key. `GET
 **Revoking a key.** `DELETE /api/v0/keys/{id}` works on any key. The key, and
 every key made below it, is refused from its next use, and so is a sign-in code
 it made. An agent whose key ended takes no new turn: one that waited is
-cancelled, and its homes are removed from its machines. A turn of it that runs
-finishes, and its own calls work until it ends. But it can no longer ask for
-work: not for a turn, and not for an apply or another job on your folder.
+cancelled, and its homes are removed from its machines.
 Removing an agent ends its key in the same way. Revoking the root key ends every
 key and every agent.
 
-**A turn acts with its agent's key.** The key that asked for the turn is checked
-once, when it asks. After that it is a name in the record.
+**What a key makes belongs to it.** A turn belongs to its agent's key, and to
+every key of whoever asked for it: the API key, or all the keys of the turn that
+asked. When A asks B and B asks C, C's turn belongs to the keys of A, B and C.
+So do the commands, folder jobs, triggers and runs it makes. A run also belongs
+to the key its automation belongs to, and all below the run to the same. Once
+one of a turn's keys has ended, or a key above it:
 
-**After a leak,** revoke the key. That stops the key. It does not stop what the
-key started:
+- **A turn that runs is not stopped, but sends nothing more through AgentBus:**
+  no call of an integration, no git, no model call on an API key. It may finish
+  and hand in its work.
+- **It starts, makes, changes and ends nothing:** no turn, no apply or other job
+  on your folder, no key, no agent, no trigger, no stop, no new name. It still
+  reads, writes events, and takes your folder's changes into its own files.
+- **A turn that waits does not start.**
 
-- Turns it started go on. Turns that wait still start.
-- What those turns made stays: keys, agents and triggers (`ons`). They are below
-  the agent's key, not the leaked one.
+**A session belongs to keys too:** those of the turn, or the key, that opened it,
+written once as it is made (`owners` on `session.created`). An agent sends work
+only to its own session and to those that belong to its own key. Your key above
+two agents gives neither the other's sessions, nor yours. Work that began in a
+copy goes only to sessions opened from a copy, so it cannot leave its copy
+through one that was not. This limits sending only: what an agent may read, rename or stop is in its key's lines.
+
+**After a leak,** revoke the key. What stays is what its turns made before that:
+
+- Keys, agents and automations. They are below the agent's key, not the leaked
+  one. The schedule or event that started such an automation ends all the same;
+  whoever may run it can still call it.
 - Machines it approved and changes its turns made stay too.
 
 To find and stop them:
 
 1. Read `GET /api/v0/keys/{id}/made`, before the revoke or after it. `ends`
    lists the keys, agents and triggers a revoke ends. `goes_on` lists the turns
-   that name the key and still wait or run, with the triggers they set.
-2. Stop each of those turns: `POST /api/v0/turns/{id}/stop`.
+   that name the key and still run.
+2. Stop each of those turns if it should not finish:
+   `POST /api/v0/turns/{id}/stop`. A turn on a tool's own login still reaches its
+   model until then, since those calls go from its own machine.
 3. Look in the record for what its turns made, those that ended too. Read it from
    its start with `GET /api/v0/events?store=ID&after=0`. The store id is in the
    answer to `GET /api/v0/turns`. Each `turn.asked` event names a turn and, as
@@ -394,8 +415,8 @@ takes no work until you approve it with the code it shows.
 **An agent with `box: none` has no wall.** It runs as you. It can read and
 change AgentBus's data folder, with your stored keys and tokens and the record in
 it. Use it only for an agent you trust as you trust yourself. It holds in your
-folder itself and in a session with no folder: a copy always has the wall. Your own "!" line, and a harness you
-start by its name alone, have no wall in your folder either.
+folder itself and in a session with no folder: a copy always has the wall. Your
+own "!" line has no wall in your folder either.
 
 **A session with no folder works in scratch,** a folder its runner makes. Its
 agent has the wall as in a copy, and writes in the scratch. With `box: none`,
@@ -481,7 +502,7 @@ make one of them worse is.
 
 ### Files that go and files that stay
 
-- **Archiving a session archives every session it opened too, at any depth, and
+- **Archiving a session archives the sessions it opened by asking, at any depth, and
   removes their homes, copies and scratch folders, with any work you did not
   apply.** Nothing checks for such work first. The record stays, and your folder
   is not touched. A copy or scratch that another open session uses stays until
@@ -499,14 +520,15 @@ make one of them worse is.
 
 - **A key that a turn makes keeps working after the turn ends.** Revoke
   it, or a key above it, or remove the agent.
-- **A revoke does not cut off work the key asked for.** Its turns run, those that
-  wait too, with their model calls and their calls to the API. An event stream
+- **A revoke does not stop a turn that runs.** Nothing it sends through AgentBus
+  goes out any more, but it may finish, it still reads the API, and its model
+  calls on a tool's own login go on from its machine. An event stream
   opened with the key does end: it sends no event recorded after the revoke, and
   closes within 15 seconds.
 - **Agents do not come back when the root key is revoked.** `agentbus open`
   signs you in again below a new root key, and you make your agents again.
-- **A running turn keeps the lines it started with.** A narrower key, or an
-  ended one, reaches the agent's next turn. A turn with no person watching ends
+- **A running turn keeps the lines it started with.** A narrower key reaches the
+  agent's next turn. A turn with no person watching ends
   at its time limit: 180 minutes, or the `timeout_minutes` its request named.
 - **A revoke cannot take back what already left.** A model call already sent
   still gets its reply. A message already handed to a working turn may still
@@ -548,9 +570,14 @@ A name counts when its last word is `key`, `apikey`, `token`, `secret`,
 `password`, `passwd`, `passphrase`, `authorization`, `credential`, `cookie` or
 `signature`.
 
-**Keys it never handled are hidden only in error text,** by their look: the
+**Keys it never handled are hidden in error text,** by their look: the
 known prefixes of common vendors, a private key block, a password in a URL, and
 what follows a label such as `password:`, a flag such as `--token`, or `Bearer`.
+The same holds for what an integration's tool answers. Where an answer
+is JSON, a label hides to the end of the string it stands in, or the value of
+the field it names, so the rest of a list stays. A string that ends with the
+label, and a field's name that holds one with more after it, hide all that
+follows.
 Ordinary ids, hashes and blockchain addresses are left as they are.
 
 What this does not cover:

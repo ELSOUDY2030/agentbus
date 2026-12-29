@@ -30,7 +30,7 @@ func TestTurnWhoseCopyIsGoneMakesNoCopy(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			workdir := filepath.Join(t.TempDir(), "copies")
 			r := &Runner{cfg: Config{Workdir: workdir, Logf: t.Logf}}
-			spec := queue.Spec{Harness: "claude", Folder: folder, Isolate: true, Prompt: "hi", Workspace: ws}
+			spec := queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: folder, Isolate: true, Prompt: "hi", Workspace: ws}
 			at := &attempt{settings: control, job: queue.Job{ID: "j2", Kind: queue.KindTurn, Spec: spec,
 				Workspace: &queue.Workspace{Kind: kind, Space: ws, DiffFrom: "cp1"}}}
 			res := r.prepare(context.Background(), at)
@@ -67,7 +67,7 @@ func TestTurnWhoseCopyIsGoneMakesNoCopy(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := &Runner{cfg: Config{Workdir: workdir, Logf: t.Logf}}
-			spec := queue.Spec{Harness: "claude", Folder: folder, Isolate: true, Prompt: "hi", Workspace: ws}
+			spec := queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: folder, Isolate: true, Prompt: "hi", Workspace: ws}
 			at := &attempt{settings: control, job: queue.Job{ID: "j4", Kind: queue.KindTurn, Spec: spec,
 				Workspace: &queue.Workspace{Kind: queue.WorkspaceCopy, Space: ws, CopyClosed: closed}}}
 			if res := r.prepare(context.Background(), at); res == nil || res.Refused != copyUnread {
@@ -100,7 +100,7 @@ func TestTurnWhoseCopyIsGoneMakesNoCopy(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := &Runner{cfg: Config{Workdir: workdir, Logf: t.Logf}}
-		spec := queue.Spec{Harness: "claude", Folder: src, Isolate: true, Prompt: "hi", Workspace: ws}
+		spec := queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: src, Isolate: true, Prompt: "hi", Workspace: ws}
 		at := &attempt{settings: control, job: queue.Job{ID: "j5", Kind: queue.KindTurn, Spec: spec,
 			Workspace: &queue.Workspace{Kind: queue.WorkspaceCopy, Space: ws, CopyClosed: true}}}
 		if res := r.prepare(context.Background(), at); res != nil {
@@ -114,7 +114,7 @@ func TestTurnWhoseCopyIsGoneMakesNoCopy(t *testing.T) {
 	t.Run("after a close", func(t *testing.T) {
 		workdir := filepath.Join(t.TempDir(), "copies")
 		r := &Runner{cfg: Config{Workdir: workdir, Logf: t.Logf}}
-		spec := queue.Spec{Harness: "claude", Folder: folder, Isolate: true, Prompt: "hi", Workspace: ws}
+		spec := queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: folder, Isolate: true, Prompt: "hi", Workspace: ws}
 		at := &attempt{settings: control, job: queue.Job{ID: "j3", Kind: queue.KindTurn, Spec: spec,
 			Workspace: &queue.Workspace{Kind: queue.WorkspaceCopy, Space: ws, CopyClosed: true}}}
 		if res := r.prepare(context.Background(), at); res != nil {
@@ -186,7 +186,7 @@ func TestTurnRefusalsAreLogged(t *testing.T) {
 	var logged []string
 	workdir := filepath.Join(t.TempDir(), "copies")
 	r := &Runner{cfg: Config{Workdir: workdir, Logf: func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }}}
-	spec := queue.Spec{Harness: "claude", Folder: folder, Isolate: true, Prompt: "hi", Workspace: ws}
+	spec := queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: folder, Isolate: true, Prompt: "hi", Workspace: ws}
 	at := &attempt{settings: control, job: queue.Job{ID: "j7", Kind: queue.KindTurn, Spec: spec,
 		Workspace: &queue.Workspace{Kind: queue.WorkspaceCopy, Space: ws}}}
 	if res := r.prepare(context.Background(), at); res == nil || res.Refused != copyGone {

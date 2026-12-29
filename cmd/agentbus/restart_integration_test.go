@@ -261,7 +261,7 @@ func runRestart(t *testing.T, rc restartCase) {
 	release := filepath.Join(scratch, "go")
 	callOut, ran := filepath.Join(scratch, "call"), filepath.Join(scratch, "ran")
 	env := append(ownEnv(t).Environ(),
-		"AGENTBUS_HOME="+home,
+		usedHome(t, home),
 		"ABTEST_FAKE_AUTH_EXIT=0", "CLAUDE_CODE_OAUTH_TOKEN="+fakeSubscription,
 		"PATH="+fakeAgentDir(t, "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"ABTEST_FAKE_AGENT=1",
@@ -448,7 +448,7 @@ func newUpFixture(t *testing.T, extra ...string) *upFixture {
 	_, vendorURL := newVendor(t)
 	f.release = filepath.Join(t.TempDir(), "go")
 	f.env = append(append(ownEnv(t).Environ(),
-		"AGENTBUS_HOME="+f.home,
+		usedHome(t, f.home),
 		"ABTEST_FAKE_AUTH_EXIT=0", "CLAUDE_CODE_OAUTH_TOKEN="+fakeSubscription,
 		"PATH="+fakeAgentDir(t, "claude")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"ABTEST_FAKE_AGENT=1",

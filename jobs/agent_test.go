@@ -64,7 +64,7 @@ func TestTurnStartNamesItsAgent(t *testing.T) {
 	if next.Agent == nil || *next.Agent != (TurnAgent{Name: "Reviewer", Description: edited}) {
 		t.Fatalf("next turn's agent after the edit: %+v", next.Agent)
 	}
-	if none := start(queue.Spec{Harness: "claude", Folder: "/x", Prompt: "three"}); none.Agent != nil {
-		t.Errorf("a turn with no saved agent got one: %+v", none.Agent)
+	if none := start(queue.Spec{Harness: "shell", Folder: "/x", Prompt: "ls"}); none.Agent != nil {
+		t.Errorf("a command got an agent: %+v", none.Agent)
 	}
 }

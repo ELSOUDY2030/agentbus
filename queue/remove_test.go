@@ -136,7 +136,7 @@ func TestAgentRemovalPassesAHeldTurn(t *testing.T) {
 func TestRemovalOfALegacySessionStandsInItsLane(t *testing.T) {
 	q, _ := open(t)
 	a := capsRunner(t, q, nil, &Capabilities{Wall: testWall(), Machine: conA})
-	first := makeJob(t, q, Spec{Harness: "claude", FolderRef: refX, Machine: conA})
+	first := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", FolderRef: refX, Machine: conA})
 	endAs(t, q, a, first.ID, Finished, Result{})
 	if _, err := q.db.Exec(`DELETE FROM copies`); err != nil {
 		t.Fatal(err)

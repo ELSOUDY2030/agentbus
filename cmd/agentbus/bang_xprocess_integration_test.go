@@ -127,7 +127,7 @@ func TestXProcPersonsLineRunsInTheSessionsCopy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the agent's POST left no answer: %v", err)
 	}
-	if status, _, _ := strings.Cut(string(b), " "); status != "403" {
+	if status, _, _ := strings.Cut(string(b), " "); status != "400" {
 		t.Fatalf("an agent's shell turn in another session: %s", b)
 	}
 	code, raw = x.get("/api/v0/turns?session=" + elsewhere)

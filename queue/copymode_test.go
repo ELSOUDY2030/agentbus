@@ -24,8 +24,8 @@ func TestOlderCopyContinuationOpensAsCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	copied := makeJob(t, q, Spec{Harness: "claude", Session: ids.SessionID("s_copied"), Folder: "/x"})
-	direct := makeJob(t, q, Spec{Harness: "claude", Session: ids.SessionID("s_direct"), Folder: "/y"})
+	copied := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID("s_copied"), Folder: "/x"})
+	direct := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Session: ids.SessionID("s_direct"), Folder: "/y"})
 	for _, c := range []struct{ id, kind string }{{"s_copied", WorkspaceCopy}, {"s_direct", WorkspaceFolder}} {
 		if _, err := q.db.Exec(`INSERT INTO copies(id, team, runner, kind, folder, created) VALUES(?,?,?,?,?,0)`,
 			c.id, DefaultTeam, r.ID, c.kind, "/x"); err != nil {

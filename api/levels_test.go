@@ -22,7 +22,7 @@ func TestEveryOperationNamesItsLevel(t *testing.T) {
 	for _, l := range policy.Levels() {
 		words[l.String()] = true
 	}
-	perCall := []string{"mcp", "startMachineAction", "integrationGet", "integrationPost", "integrationGitGet", "integrationGitPost"}
+	perCall := []string{"mcp", "startMachineAction", "integrationGet", "integrationPost", "integrationGitGet", "integrationGitPost", "addAutomation"}
 	want := map[string]string{"listSecrets": "permissions", "listKeys": "permissions", "createIntegration": "permissions",
 		"startTurn": "write", "discardWorkspace": "delete", "closeWorkspace": "delete", "listModels": "read", "openapi": "read"}
 	n := 0

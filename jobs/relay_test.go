@@ -101,11 +101,11 @@ func TestARevokedKeysRunningTurnKeepsItsModelKey(t *testing.T) {
 	t.Cleanup(func() { q.Close() })
 	s := &Server{cfg: Config{Secrets: src, Queue: q}}
 	now := time.Unix(1_800_000_000, 0)
-	k, _, err := q.CreateKey(queue.DefaultTeam, "leaked", false, policy.Spec{}, "", "h-leaked", now)
+	k, _, err := q.CreateKey(queue.DefaultTeam, "leaked", false, policy.Spec{}, nil, "h-leaked", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := queue.Spec{Harness: "claude", Access: "api", Folder: "/x", Prompt: "hi"}
+	spec := queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Access: "api", Folder: "/x", Prompt: "hi"}
 	j, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", spec, queue.Links{KeyID: k.ID, KeyName: k.Name})
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestARevokedKeysRunningTurnKeepsItsModelKey(t *testing.T) {
 	if _, _, refused := s.turnCredential(j, up); refused != nil {
 		t.Fatalf("before the revoke: refused %s", refused.Body)
 	}
-	if _, err := q.RevokeKey(queue.DefaultTeam, k.ID, now); err != nil {
+	if _, err := q.RevokeKey(queue.DefaultTeam, k.ID); err != nil {
 		t.Fatal(err)
 	}
 	if send, _, refused := s.turnCredential(j, up); refused != nil || send == nil {
@@ -134,7 +134,7 @@ func TestAPIKeyToItsOwnVendor(t *testing.T) {
 	}
 	t.Cleanup(func() { q.Close() })
 	s := &Server{cfg: Config{Secrets: src, Queue: q}}
-	claudeJob := queue.Job{Spec: queue.Spec{Harness: "claude", Access: "api"}}
+	claudeJob := queue.Job{Spec: queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Access: "api"}}
 	vendor := newSentTo(t)
 	anth := keyUpstream(t, vendor.url, "claude", "anthropic", "X-Api-Key")
 	oai := keyUpstream(t, vendor.url, "codex", "openai", "")
@@ -164,7 +164,7 @@ func TestAPIKeyToItsOwnVendor(t *testing.T) {
 	if _, _, refused := s.turnCredential(claudeJob, Upstream{URL: anth.URL, Access: credentials.AccessSubscription, Harness: "claude"}); refused == nil {
 		t.Fatal("an API-key agent got the subscription")
 	}
-	send, _, _ = s.turnCredential(queue.Job{Spec: queue.Spec{Harness: "codex", Access: "api"}}, oai)
+	send, _, _ = s.turnCredential(queue.Job{Spec: queue.Spec{Harness: "codex", AgentID: "codex", AgentBox: "asker", Access: "api"}}, oai)
 	req, _ = http.NewRequest("POST", vendor.url+"/v1/responses", nil)
 	req.Header.Set("Authorization", "Bearer abr_placeholder")
 	resp, err = send(req)
@@ -189,7 +189,7 @@ func TestAPIKeyNotSetSaysWhere(t *testing.T) {
 	}
 	t.Cleanup(func() { q.Close() })
 	s := &Server{cfg: Config{Secrets: src, Queue: q, Relay: map[string]Upstream{"key-claude": up}}}
-	j := queue.Job{Kind: queue.KindTurn, Spec: queue.Spec{Harness: "claude", Access: "api"}}
+	j := queue.Job{Kind: queue.KindTurn, Spec: queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Access: "api"}}
 	const where = "PUT /api/v0/secrets/model/anthropic"
 	if why := s.signin(j); !strings.Contains(why, where) {
 		t.Fatalf("before start: %q", why)

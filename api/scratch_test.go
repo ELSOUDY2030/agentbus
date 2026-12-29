@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/staysup/agentbus/event"
 	"github.com/staysup/agentbus/ids"
+	"github.com/staysup/agentbus/jobs"
 	"github.com/staysup/agentbus/policy"
 	"github.com/staysup/agentbus/queue"
 	"github.com/staysup/agentbus/run"
@@ -26,7 +29,7 @@ func scratchEnv(t *testing.T) (e *env, grants map[string]run.Grant) {
 	saveAgent(t, e, "POST", "/api/v0/agents", `{"name":"Open","harness":"claude","access":"subscription","mode":"direct","box":"none"}`)
 	held, m := e.folderRef(t, namedDir(t, "held"))
 	s := e.makeSession(t, e.makeWorkspace(t, held, m, true))
-	grants["tok_copy"] = run.Grant{Session: s, Turn: "t_copy", Root: s}
+	grants["tok_copy"] = asTurn(t, e, run.Grant{Session: s, Root: s}, "Writer")
 	return e, grants
 }
 
@@ -143,14 +146,13 @@ func TestAFirstTurnRefused(t *testing.T) {
 }
 
 // A session opened by asking from one with no folder shares its scratch, by the
-// one call and by ask_agent's two. One asked from a copy has a scratch of its
-// own: it names no folder, so it gets none of the copy.
+// one call and by ask_agent's two.
 func TestAskedFromScratchSharesIt(t *testing.T) {
 	t.Parallel()
 	e, grants := scratchEnv(t)
 	code, _, raw := postTurnBody(t, e, `{"agent":"Writer","prompt":"hi"}`)
 	top := startedOf(t, code, raw)
-	grants["tok_scratch"] = run.Grant{Session: top.Session, Turn: top.Turn, Root: top.Session}
+	grants["tok_scratch"] = asTurn(t, e, run.Grant{Session: top.Session, Root: top.Session}, "Writer")
 
 	place := func(tok, body string) (Started, queue.Spec) {
 		t.Helper()
@@ -178,29 +180,37 @@ func TestAskedFromScratchSharesIt(t *testing.T) {
 	if _, sp = place("tok_child", `{"agent":"Writer","prompt":"deeper"}`); string(sp.Scratch) != top.Session {
 		t.Fatalf("a child's child: %+v", sp)
 	}
-	if st, sp := place("tok_copy", `{"agent":"Writer","prompt":"look"}`); string(sp.Scratch) != st.Session {
-		t.Fatalf("asked from a copy: %+v", sp)
-	}
-	// Up its own tree is not its branch, in scratch too.
+	// The session above it is the person's, in scratch too.
 	if code, raw := callAs(t, e, "tok_child", "POST", "/api/v0/turns", fmt.Sprintf(`{"session":%q,"prompt":"up"}`, top.Session)); code != http.StatusForbidden {
 		t.Errorf("a turn to its asker: %d %s", code, raw)
 	}
 }
 
-// A turn in a copy may not reach past its copy by asking an agent with no box in
-// scratch, by a first turn or a later one. The person, a turn in the folder as
-// it is and one in scratch may ask it.
+// scratchBelowCopy is a session in scratch that tok_copy's turn asked for, with
+// its turn's token. No route opens one now, since a turn's first turn opens where
+// the turn works; a record from before may hold one.
+func scratchBelowCopy(t *testing.T, e *env, grants map[string]run.Grant, tok string) {
+	t.Helper()
+	id, asker := queue.NewID(""), grants["tok_copy"]
+	if _, _, err := e.store.Append(event.Event{ID: "sc_" + id, Kind: event.SessionCreated, Time: time.Now().UTC(), Session: id, Workspace: id,
+		Origin: &event.Origin{Kind: event.OriginAsked, Session: asker.Session, Turn: asker.Turn}}); err != nil {
+		t.Fatal(err)
+	}
+	grants[tok] = asTurn(t, e, run.Grant{Session: id, Root: asker.Session, Depth: 1}, "Writer")
+}
+
+// A turn in a copy may not reach past its copy by asking an agent with no box:
+// asked from the copy the agent works in that copy, behind its wall, and from a
+// scratch below the copy it is refused. The person, a turn in the folder as it is
+// and one in scratch may ask it.
 func TestACopyAsksNoUnboxedAgentInScratch(t *testing.T) {
 	t.Parallel()
 	e, grants := scratchEnv(t)
-	before := leftNow(t, e)
-	if code, raw := callAs(t, e, "tok_copy", "POST", "/api/v0/turns", `{"agent":"Open","prompt":"hi"}`); code != http.StatusForbidden || !strings.Contains(raw, "box: none") {
-		t.Fatalf("a copy's turn asking it: %d %s", code, raw)
+	code, raw := callAs(t, e, "tok_copy", "POST", "/api/v0/turns", `{"agent":"Open","prompt":"hi"}`)
+	if sp := turnJob(t, e, startedOf(t, code, raw).Turn).Spec; !sp.Isolate || sp.Wall != queue.WallCopy || sp.Scratch != "" {
+		t.Fatalf("a copy's turn asking it: %+v, want its own copy, behind the wall", sp)
 	}
-	if now := leftNow(t, e); now != before {
-		t.Errorf("the refused ask left %+v, was %+v", now, before)
-	}
-	code, _, raw := postTurnBody(t, e, `{"agent":"Open","prompt":"hi"}`)
+	code, _, raw = postTurnBody(t, e, `{"agent":"Open","prompt":"hi"}`)
 	top := startedOf(t, code, raw)
 	if sp := turnJob(t, e, top.Turn).Spec; sp.Wall != "" || sp.AgentBox != policy.BoxNone {
 		t.Fatalf("the person's own ask: %+v", sp)
@@ -214,17 +224,103 @@ func TestACopyAsksNoUnboxedAgentInScratch(t *testing.T) {
 			t.Errorf("%s: %d %s", tok, code, raw)
 		}
 	}
-	// Nor in two steps: the scratch a copy's turn asked for is held as it is, and
-	// what is below it.
-	tok := "tok_copy"
+	// Nor in two steps: a scratch below a copy is held as it is, and what is
+	// below it.
+	tok := "tok_below"
+	scratchBelowCopy(t, e, grants, tok)
 	for range 2 {
+		before := leftNow(t, e)
+		if code, raw := callAs(t, e, tok, "POST", "/api/v0/turns", `{"agent":"Open","prompt":"hi"}`); code != http.StatusForbidden || !strings.Contains(raw, "box: none") {
+			t.Errorf("%s asking it: %d %s", tok, code, raw)
+		}
+		if now := leftNow(t, e); now != before {
+			t.Errorf("the refused ask left %+v, was %+v", now, before)
+		}
 		code, raw := callAs(t, e, tok, "POST", "/api/v0/turns", `{"agent":"Writer","prompt":"hi"}`)
 		st := startedOf(t, code, raw)
 		tok += "+"
-		grants[tok] = run.Grant{Session: st.Session, Turn: st.Turn, Root: grants["tok_copy"].Session, Depth: 1}
-		if code, raw := callAs(t, e, tok, "POST", "/api/v0/turns", `{"agent":"Open","prompt":"hi"}`); code != http.StatusForbidden {
-			t.Errorf("%s asking it: %d %s", tok, code, raw)
+		grants[tok] = run.Grant{Session: st.Session, Turn: st.Turn, Root: grants["tok_copy"].Session, Depth: 2}
+	}
+}
+
+// A asks B. What B opens for A belongs to A's key too, so A goes on with it. What B
+// opens as it answers the person, in that same session, is the person's and B's: A
+// does not send there, though it is below A's session.
+func TestWhatAnAskedAgentOpensForThePerson(t *testing.T) {
+	t.Parallel()
+	e, grants := scratchEnv(t)
+	code, raw := callAs(t, e, "tok_copy", "POST", "/api/v0/turns", `{"agent":"Open","prompt":"for A"}`)
+	b := startedOf(t, code, raw)
+	code, person, raw := postTurnBody(t, e, fmt.Sprintf(`{"session":%q,"prompt":"for me"}`, b.Session))
+	if code != http.StatusAccepted {
+		t.Fatalf("%d %s", code, raw)
+	}
+	for turn, want := range map[string]int{b.Turn: http.StatusAccepted, person.Turn: http.StatusForbidden} {
+		grants["tok_b"] = jobs.TurnGrant(turnJob(t, e, turn))
+		code, raw := callAs(t, e, "tok_b", "POST", "/api/v0/turns", `{"agent":"Writer","prompt":"dig"}`)
+		c := startedOf(t, code, raw)
+		if code, raw := callAs(t, e, "tok_copy", "POST", "/api/v0/turns", fmt.Sprintf(`{"session":%q,"prompt":"more"}`, c.Session)); code != want {
+			t.Errorf("asked by A %v: A sends there: %d %s, want %d", turn == b.Turn, code, raw, want)
 		}
+	}
+}
+
+// A session opened with report none is below no session, and is under the copy all
+// the same: a turn in it asks no agent with no box either.
+func TestASessionBelowNoneIsStillUnderTheCopy(t *testing.T) {
+	t.Parallel()
+	e, grants := scratchEnv(t)
+	scratchBelowCopy(t, e, grants, "tok_below")
+	code, raw := callAs(t, e, "tok_below", "POST", "/api/v0/turns", `{"agent":"Writer","prompt":"hi","report":"none"}`)
+	st := startedOf(t, code, raw)
+	by, owners, err := e.store.SessionOpening(st.Session)
+	if err != nil || by.Session != "" || by.MadeIn != grants["tok_below"].Session || by.Turn != grants["tok_below"].Turn {
+		t.Fatalf("opened by %+v: %v", by, err)
+	}
+	if !slices.Contains(owners, grants["tok_below"].Acts) {
+		t.Errorf("it belongs to %v, want its opener's key among them", owners)
+	}
+	if turnJob(t, e, st.Turn).Spec.Scratch == "" {
+		t.Fatal("it is not in scratch")
+	}
+	grants["tok_root"] = run.Grant{Session: st.Session, Turn: st.Turn, Root: st.Session}
+	if code, raw := callAs(t, e, "tok_root", "POST", "/api/v0/turns", `{"agent":"Open","prompt":"hi"}`); code != http.StatusForbidden || !strings.Contains(raw, "box: none") {
+		t.Errorf("a turn in it asks an agent with no box: %d %s", code, raw)
+	}
+}
+
+// Nor through a session of its key that is under no copy: a turn there may ask the
+// agent with no box, so nothing under a copy sends to it, by an ask, a message to a
+// turn that runs, a timer or a reply it has delivered. A turn under none goes on with it.
+func TestACopySendsToNoSessionOutsideIt(t *testing.T) {
+	t.Parallel()
+	e, grants := scratchEnv(t)
+	code, _, raw := postTurnBody(t, e, `{"agent":"Writer","prompt":"hi"}`)
+	top := startedOf(t, code, raw)
+	grants["tok_top"] = jobs.TurnGrant(turnJob(t, e, top.Turn))
+	code, raw = callAs(t, e, "tok_top", "POST", "/api/v0/turns", `{"agent":"Writer","prompt":"dig","report":"none"}`)
+	open := startedOf(t, code, raw)
+	if _, owners, err := e.store.SessionOpening(open.Session); err != nil || !slices.Contains(owners, grants["tok_copy"].Acts) {
+		t.Fatalf("it belongs to %v: %v, want the copy's turn's own key among them", owners, err)
+	}
+	scratchBelowCopy(t, e, grants, "tok_below")
+	more := fmt.Sprintf(`{"session":%q,"prompt":"more"}`, open.Session)
+	for _, tok := range []string{"tok_copy", "tok_below"} {
+		before := leftNow(t, e)
+		for path, body := range map[string]string{
+			"/api/v0/turns": more,
+			"/api/v0/ons":   fmt.Sprintf(`{"event":"turn.completed","filter":{"session":%q},"session":%q}`, grants[tok].Session, open.Session),
+		} {
+			if code, raw := callAs(t, e, tok, "POST", path, body); code != http.StatusForbidden {
+				t.Errorf("%s to %s: %d %s", tok, path, code, raw)
+			}
+		}
+		if now := leftNow(t, e); now != before {
+			t.Errorf("%s: the refused left %+v, was %+v", tok, now, before)
+		}
+	}
+	if code, raw := callAs(t, e, "tok_top", "POST", "/api/v0/turns", more); code != http.StatusAccepted {
+		t.Errorf("under no copy: %d %s", code, raw)
 	}
 }
 
@@ -233,10 +329,8 @@ func TestACopyAsksNoUnboxedAgentInScratch(t *testing.T) {
 func TestACopyOpensNoUnboxedSessionInScratch(t *testing.T) {
 	t.Parallel()
 	e, grants := scratchEnv(t)
-	code, raw := callAs(t, e, "tok_copy", "POST", "/api/v0/turns", `{"agent":"Writer","prompt":"hi"}`)
-	mid := startedOf(t, code, raw)
-	grants["tok_mid"] = run.Grant{Session: mid.Session, Turn: mid.Turn, Root: grants["tok_copy"].Session, Depth: 1}
-	code, _, raw = postTurnBody(t, e, `{"agent":"Open","prompt":"hi"}`)
+	scratchBelowCopy(t, e, grants, "tok_mid")
+	code, _, raw := postTurnBody(t, e, `{"agent":"Open","prompt":"hi"}`)
 	open := turnJob(t, e, startedOf(t, code, raw).Turn).Spec.AgentID
 	before := leftNow(t, e)
 	if code, raw := callAs(t, e, "tok_mid", "POST", "/api/v0/sessions", fmt.Sprintf(`{"agent":%q,"report":"none"}`, open)); code != http.StatusForbidden || !strings.Contains(raw, "box: none") {
@@ -257,9 +351,6 @@ func TestAScratchIsNoWorkspace(t *testing.T) {
 	resp, raw := do(t, e.req(t, "POST", "/api/v0/sessions", strings.NewReader(fmt.Sprintf(`{"workspace":%q}`, st.Session))))
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a session in it by its id: %d %s", resp.StatusCode, raw)
-	}
-	if code, raw := callAs(t, e, "tok_scratch", "POST", "/api/v0/workspaces", `{"from":{}}`); code != http.StatusOK || strings.TrimSpace(raw) != "{}" {
-		t.Errorf("a copy of its work: %d %s", code, raw)
 	}
 	if code, raw := callAs(t, e, "tok_scratch", "POST", "/api/v0/sessions", `{"reviews":"changes"}`); code != http.StatusConflict || !strings.Contains(raw, "no folder") {
 		t.Errorf("a review of its changes: %d %s", code, raw)

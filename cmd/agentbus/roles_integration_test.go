@@ -109,11 +109,13 @@ func startProc(t *testing.T, bin, home, standInDir string, args ...string) *proc
 	}
 	// home is control's data folder for up and server, the runner's own
 	// folder for a runner. up's runner gets one beside up's data folder.
-	folder := "AGENTBUS_HOME=" + home
-	switch args[0] {
-	case modeRunner:
+	folder := ""
+	if args[0] == modeRunner {
 		folder = runnerFolderEnv(home)
-	case "up":
+	} else {
+		folder = usedHome(t, home)
+	}
+	if args[0] == "up" {
 		env = append(env, runnerFolderEnv(runnerHomeOf(t, home)))
 	}
 	p.cmd.Env = append(env, "PATH="+standInDir+string(os.PathListSeparator)+ownEnv(t).Getenv("PATH"), folder)

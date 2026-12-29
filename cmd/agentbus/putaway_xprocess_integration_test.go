@@ -32,7 +32,7 @@ func TestXProcSettledCopyIsPutAway(t *testing.T) {
 	seedPolicy(t, x.serverHome, `{"workspaces.put_away_after_minutes":1}`)
 	loginFake(t)
 	clock := filepath.Join(t.TempDir(), "clock")
-	env := append(ownEnv(t).Environ(), "AGENTBUS_HOME="+x.serverHome, "AGENTBUS_TEST_CLOCK_SKEW_FILE="+clock)
+	env := append(ownEnv(t).Environ(), usedHome(t, x.serverHome), "AGENTBUS_TEST_CLOCK_SKEW_FILE="+clock)
 	addr := x.spawn(t, "server", []string{"server", "-listen", "127.0.0.1:0", "-replay=false"}, env, reListening)
 	x.base, x.tok = "http://"+addr, readToken(t, x.serverHome)
 	x.setAgentEnv("ABTEST_FAKE_WRITE=session.txt=session\n",

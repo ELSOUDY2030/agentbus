@@ -6,7 +6,7 @@ package main
 // has a key and every key a policy; both of a turn's limits, the wall its
 // runner builds and what its token may do on control, come from its policy
 // through one function; revoking a key stops its tree; and ask_agent
-// continues a session in its branch with one message, the person's path.
+// continues a session of its key's with one message, the person's path.
 
 import (
 	"bytes"
@@ -246,14 +246,14 @@ func agentKeyOf(t *testing.T, x *xproc, agent string) string {
 	return ""
 }
 
-// A revoke marks a key and stops nothing (DESIGN_policy.md section 5), with the
+// A revoke marks a key and stops no running turn, with the
 // turns run by a runner, a process of its own. The person's key K starts a
 // Direct turn, and a second turn that waits behind it. K is revoked: K is
-// refused from its next use, and nothing else changes, since both turns act with
-// their agents' keys. The running turn finishes, its own call after the revoke
-// works and so does its ask, and the waiting turn runs. The key the turn made is
+// refused from its next use. The running turn finishes, but makes no agent and asks for
+// nothing after the revoke, and the waiting turn never starts, though both agents' keys
+// work. The key the turn made before is
 // below its agent's key, so it works until that agent is removed. That ends a
-// waiting turn of the agent, naming the key, while its running one finishes.
+// waiting turn of the agent, and says why, naming no key, while its running one finishes.
 func TestXProcRevokedKeysTurnsFinish(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -315,12 +315,16 @@ func TestXProcRevokedKeysTurnsFinish(t *testing.T) {
 			t.Errorf("the %s turn: %s, want %s", name, s, want)
 		}
 	}
-	// keyNamed says turn st's record names the key that ended it.
-	keyNamed := func(name string, st turnStart, key string) {
+	// saysWhy says turn st's record says that a key ended it, and not which.
+	saysWhy := func(name string, st turnStart, key string) {
 		t.Helper()
 		waitFor(t, "the "+name+" turn's end in the record", func() bool {
 			_, raw := x.get("/api/v0/turns/" + st.Turn)
-			return strings.Contains(string(raw), key)
+			var v struct{ Turn struct{ Error string } }
+			if json.Unmarshal(raw, &v) == nil && strings.Contains(v.Turn.Error, key) {
+				t.Errorf("the %s turn's error names the key: %s", name, v.Turn.Error)
+			}
+			return strings.Contains(v.Turn.Error, "a key this needs has ended")
 		})
 	}
 
@@ -349,17 +353,18 @@ func TestXProcRevokedKeysTurnsFinish(t *testing.T) {
 	if err := os.WriteFile(gate, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if status, raw := readOut(t, out("own")); status != "201" {
-		t.Errorf("the running turn's own call after the revoke: %s %s, want 201", status, raw)
+	if status, raw := readOut(t, out("own")); status != "403" {
+		t.Errorf("an agent the running turn makes after the revoke: %s %s, want 403", status, raw)
 	}
 	status, askRaw := readOut(t, out("ask"))
-	if refused, text := mcpReply(t, http.StatusOK, askRaw); status != "200" || refused {
-		t.Errorf("the running turn's ask after the revoke: %s %s, want it made", status, text)
+	if refused, text := mcpReply(t, http.StatusOK, askRaw); status != "200" || !refused {
+		t.Errorf("the running turn's ask after the revoke: %s %s, want it refused", status, text)
 	}
 	ended("running", root, queue.TurnCompleted)
-	ended("waiting", waiting, queue.TurnCompleted)
-	if status, raw := readOut(t, out("ran")); status != "201" {
-		t.Errorf("the waiting turn's call: %s %s, want 201", status, raw)
+	ended("waiting", waiting, queue.TurnCanceled)
+	saysWhy("waiting", waiting, k.ID)
+	if _, err := os.Stat(out("ran")); err == nil {
+		t.Error("the waiting turn ran")
 	}
 
 	// The same for the end of an agent's own key, by its removal.
@@ -386,17 +391,17 @@ func TestXProcRevokedKeysTurnsFinish(t *testing.T) {
 	}
 	ended("removed agent's running", byBelow, queue.TurnCompleted)
 	ended("removed agent's waiting", queued, queue.TurnCanceled)
-	keyNamed("removed agent's waiting", queued, leadKey)
+	saysWhy("removed agent's waiting", queued, leadKey)
 	if _, err := os.Stat(out("never2")); err == nil {
 		t.Error("the removed agent's waiting turn ran")
 	}
 }
 
-// ask_agent continues a session in the asker's branch with one message (his
+// ask_agent continues a session that belongs to the asker's key with one message (his
 // call, 2026-12-10), the path of the person's messages and steers. To an
 // idle child it is the next turn, in the same copy with the first turn's
 // files. To a busy child it steers into the running turn, and no second
-// turn runs. A session outside the branch, here the person's own other
+// turn runs. One that does not, here the person's own other
 // session, is refused.
 func TestXProcAskAgentContinuesASession(t *testing.T) {
 	t.Parallel()
@@ -481,13 +486,13 @@ func TestXProcAskAgentContinuesASession(t *testing.T) {
 	busy := ask(map[string]any{"agent": builder, "prompt": "one", "report": "none"})
 	waitFor(t, "the busy turn's tool loop", inLoop)
 	// The busy child may not send work to its sibling's session: the first
-	// child's, which the root opened, is outside its branch.
+	// child's, which the root opened, does not belong to its agent's key.
 	waitFor(t, "the busy turn's token", func() bool {
 		raw, err := os.ReadFile(report)
 		return err == nil && json.Unmarshal(raw, &rep) == nil && len(rep.Args) > 0 && rep.Args[len(rep.Args)-1] == "one"
 	})
 	if refused, text := mcpTool(t, x, rep.ToolsToken, "ask_agent", map[string]any{"agent": builder, "prompt": "x", "session": first.Session}); !refused ||
-		!strings.Contains(text, "sessions in its branch") {
+		!strings.Contains(text, "sessions that belong to its agent's key") {
 		t.Fatalf("an ask into a sibling's session: refused %v, %s", refused, text)
 	}
 	steer := ask(map[string]any{"agent": builder, "prompt": steerX, "session": busy.Session})
@@ -516,7 +521,7 @@ func TestXProcAskAgentContinuesASession(t *testing.T) {
 		t.Fatalf("the busy session's turns: %d %s, want the one", code, raw)
 	}
 
-	// Outside the branch: the person's own other session.
+	// Not its key's: the person's own other session.
 	code, sb := x.post("/api/v0/sessions", map[string]any{"workspace": rootWorkspace})
 	var other struct {
 		Session string `json:"session"`
@@ -525,8 +530,8 @@ func TestXProcAskAgentContinuesASession(t *testing.T) {
 		t.Fatalf("the person's other session: %d %s", code, sb)
 	}
 	if refused, text := mcpTool(t, x, rootTok, "ask_agent", map[string]any{"agent": lead, "prompt": "x", "session": other.Session}); !refused ||
-		!strings.Contains(text, "sessions in its branch") {
-		t.Fatalf("an ask into a session outside the branch: refused %v, %s", refused, text)
+		!strings.Contains(text, "sessions that belong to its agent's key") {
+		t.Fatalf("an ask into the person's session: refused %v, %s", refused, text)
 	}
 	if err := os.WriteFile(gate, nil, 0o600); err != nil {
 		t.Fatal(err)

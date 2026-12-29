@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/staysup/agentbus/packages"
 	"github.com/staysup/agentbus/run"
 	"github.com/staysup/agentbus/settings"
 	"github.com/staysup/agentbus/store"
@@ -41,7 +42,7 @@ func mcpEnvGrants(t *testing.T, grants map[string]run.Grant) *env {
 	srv := httptest.NewUnstartedServer(nil)
 	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
 	a, err := New(Config{Store: st, Keys: keysOf(token), Port: port, BaseURL: "http://127.0.0.1:" + port,
-		Settings:     settings.NewFiles(t.TempDir()),
+		Settings: settings.NewFiles(t.TempDir()), Packages: builtIns(t),
 		RunnerTokens: fakeTurns(st, grants)})
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +51,16 @@ func mcpEnvGrants(t *testing.T, grants map[string]run.Grant) *env {
 	srv.Start()
 	t.Cleanup(func() { srv.Close(); st.Close() })
 	return &env{srv: srv, api: a, store: st, port: port}
+}
+
+// builtIns are the packages this build carries, as control serves them.
+func builtIns(t *testing.T) *packages.Set {
+	t.Helper()
+	s, err := packages.Builtin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }
 
 // rpc sends one JSON-RPC message with tok and decodes the answer.

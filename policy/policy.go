@@ -65,6 +65,12 @@ func (p Policy) Within(parent Policy) bool {
 // Box: Box::none. Any other word, and none, is the box.
 const BoxNone = "none"
 
+// BoxAsker is an agent that runs in the box of whoever asks it (box: asker):
+// in the box when the turn that asks is in it, with none when that turn or the
+// person has none. The queue reads it once, as the turn is made (queue/box.go),
+// so no job holds the word.
+const BoxAsker = "asker"
+
 // BoxAsk is the question of a turn that asks for no box: may it run without
 // one. Holding the line drops no box by itself; the agent must ask too.
 func BoxAsk() Ask { return Ask{Action: "box", On: Named(Box, BoxNone)} }

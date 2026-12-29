@@ -43,6 +43,7 @@ func TestUnrecordedWorkNeedsTheCopy(t *testing.T) {
 	check(&restored)
 
 	// A new complete changeset includes t2's work, but now t3 must be applied.
+	restored.Started("t3")
 	restored.Changed("t3", "cs3", "cp3")
 	if s := restored.State(); len(s.Unrecorded) != 0 || s.Settled() || s.Head() != "t3" {
 		t.Fatalf("later recorded work: %+v", s)

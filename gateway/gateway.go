@@ -815,7 +815,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, session, runTurn
 	// reply could not be guarded (guard.go). err is decode's own fixed wording.
 	if plain, err := decode(r.Header.Get("Content-Encoding"), body, "request", false); err != nil {
 		g.emit(ex, []event.Event{{Kind: event.ModelRequested, Error: err.Error()},
-			{Kind: event.ModelResponded, Error: unreadableRequest}})
+			{Kind: event.ModelResponded, Status: http.StatusBadRequest, Error: unreadableRequest}})
 		g.flushed(ex.done)
 		writeError(w, http.StatusBadRequest, unreadableRequest)
 		return
@@ -1227,6 +1227,10 @@ func (g *Gateway) finish(ex *exchange, status int, header http.Header, raw []byt
 		}
 		if e.Kind == event.ModelResponded {
 			e.LatencyMS = &latency
+			// A refusal's words are the vendor's, but for one of control's relay.
+			if status != http.StatusOK && e.Error != "" && header.Get(ReplyHeader) != ReplyControl {
+				e.ErrorOf = &event.ErrorOf{Author: event.ErrorService}
+			}
 			if cut {
 				e.Error = strings.TrimPrefix(e.Error+"; the reply was cut off", "; ")
 			}

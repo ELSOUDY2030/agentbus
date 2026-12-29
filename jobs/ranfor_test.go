@@ -25,7 +25,7 @@ func TestCommandResultRanForIsTheRecordsSpan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	asking, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", Folder: "/x", Prompt: "ask"}, queue.Links{})
+	asking, _, err := q.Create(queue.DefaultTeam, queue.KindTurn, "", queue.Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "ask"}, queue.Links{})
 	if err != nil {
 		t.Fatal(err)
 	}

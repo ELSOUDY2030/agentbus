@@ -275,7 +275,11 @@ func readings(s string) (texts [2]string, n int) {
 // hides less because another went first. known are values the caller knows
 // are secret; one shorter than 6 bytes is not looked for, as it would hide
 // ordinary words. String of its own result is that result.
-func String(s string, known ...string) string {
+func String(s string, known ...string) string { return hide(s, rest, nil, known...) }
+
+// hide is String, where rest is the place of what follows a name that says a secret
+// comes. values are the parts that are a whole value of JSON.
+func hide(s string, rest func(text string, i int) (int, int), values map[[2]int]bool, known ...string) string {
 	if s == "" {
 		return s
 	}
@@ -330,17 +334,17 @@ func String(s string, known ...string) string {
 				sp.add(m[0], m[1])
 			}
 		}
-		// What follows a label, a flag or a header name is hidden to the end
-		// of the text: a value may run on over any number of lines.
-		namedSpans(named, text, sp.add)
+		// What follows a label, a flag or a header name is hidden as far as
+		// rest says: a value may run on over any number of lines.
+		namedSpans(named, text, rest, sp.add)
 		for _, m := range headerLine.FindAllStringSubmatchIndex(text, -1) {
 			if SecretName(text[m[2]:m[3]]) {
 				sp.add(rest(text, m[4]))
 			}
 		}
-		namedSpans(flag, text, sp.add)
+		namedSpans(flag, text, rest, sp.add)
 	}
-	return sp.apply(s)
+	return sp.apply(s, values)
 }
 
 // allStarts is every place re matches in s, one match per start position,
@@ -413,10 +417,10 @@ func isWord(w string) bool {
 }
 
 // namedSpans calls add with the place of what follows each match of re, a
-// secret's name and separator or its flag (group 1): everything to the end of
-// the text, whatever its shape. No reading of the value decides where a
+// secret's name and separator or its flag (group 1): the rest of the text (rest),
+// whatever its shape. No reading of the value decides where a
 // secret ends: it only hides more, and only in error text.
-func namedSpans(re *regexp.Regexp, s string, add func(i, j int)) {
+func namedSpans(re *regexp.Regexp, s string, rest func(string, int) (int, int), add func(i, j int)) {
 	for _, m := range re.FindAllStringSubmatchIndex(s, -1) {
 		add(rest(s, m[3]))
 	}

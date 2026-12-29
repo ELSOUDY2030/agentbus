@@ -34,7 +34,7 @@ func TestDueMarksUseTheirIndexes(t *testing.T) {
 			t.Fatal(err)
 		}
 		all := strings.Join(plan, " | ")
-		for _, index := range []string{"jobs_asked_due", "jobs_taken_due", "ons_made_due", "ons_off_due"} {
+		for _, index := range []string{"jobs_asked_due", "jobs_taken_due", "ons_made_due", "ons_off_due", "ons_skip_due"} {
 			if !strings.Contains(all, index) {
 				t.Errorf("%s is not used:\n%s", index, all)
 			}
@@ -71,8 +71,8 @@ func TestRegisterOnTells(t *testing.T) {
 // once; and a mark is cleared only as it was read.
 func TestShownJobIsDueAndMarksAreClearedAsRead(t *testing.T) {
 	q, _ := open(t)
-	first := makeJob(t, q, Spec{Harness: "claude", Folder: "/x"})
-	msg, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Folder: "/x", Prompt: "and this", Session: ids.SessionID(first.Session)}, Links{})
+	first := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x"})
+	msg, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "and this", Session: ids.SessionID(first.Session)}, Links{})
 	if err != nil || !msg.Hidden() {
 		t.Fatalf("the message: steer %q %v, want hidden", msg.Links.Steer, err)
 	}
@@ -180,7 +180,7 @@ func TestFactsAfterOnesSetAsideAreStillDue(t *testing.T) {
 func TestFactWithNoRowsIsSetAside(t *testing.T) {
 	q, _ := open(t)
 	bad, a := startedBy(t, q, runner(t, q, 2), "")
-	good := makeJob(t, q, Spec{Harness: "claude", Folder: "/x"})
+	good := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x"})
 	if _, err := q.db.Exec(`UPDATE attempts SET started = NULL WHERE id = ?`, a.ID); err != nil {
 		t.Fatal(err)
 	}

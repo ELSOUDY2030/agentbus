@@ -251,8 +251,7 @@ func (overlayBackend) Diff(s *Space, from, to string) (workspace.Changes, error)
 
 // RestoreTo is not built for the overlay backend yet (W3.4 follow-up: reset the
 // upper layer to the checkpoint's snapshot, then remount).
-func (overlayBackend) RestoreTo(s *Space, name string) error      { return ErrNoRestore }
-func (overlayBackend) RollbackUpdate(s *Space, name string) error { return ErrNoRestore }
+func (overlayBackend) RestoreTo(s *Space, name string) error { return ErrNoRestore }
 
 // UpdateFrom is not built for the overlay backend: it keeps no private shadow
 // repo, so there is no three-way merge to run.

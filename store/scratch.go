@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/staysup/agentbus/event"
@@ -40,7 +41,8 @@ func (s *Store) ScratchAt(place ids.WorkspaceID) (owner ids.SessionID, ok bool, 
 	return ids.SessionID(place), !recorded, nil
 }
 
-// UnderCopy says session, or one above it that asked for it, works in a copy. A
+// UnderCopy says session, or one whose turn opened it, heard from again or not, or
+// made the timer that did, and so on up, works in a copy. A
 // copy's promise is that the person's folder changes only by an apply, so no
 // turn below it in scratch runs with no box (queue/box.go), whoever queues it.
 func (s *Store) UnderCopy(session string) (bool, error) {
@@ -56,9 +58,11 @@ func (s *Store) UnderCopy(session string) (bool, error) {
 				return err == nil, err
 			}
 		}
-		if at, _, err = s.SessionAsker(at); err != nil {
+		by, _, err := s.SessionOpening(at)
+		if err != nil {
 			return false, err
 		}
+		at = cmp.Or(by.Session, by.MadeIn)
 	}
 	return false, nil
 }

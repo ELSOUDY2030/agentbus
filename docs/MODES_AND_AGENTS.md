@@ -41,6 +41,9 @@ session on a folder, a Copy agent works in a copy and a Direct agent in the
 folder itself.
 
 An agent can start from a package: a ready-made agent with a name, a role and a mode.
+`claude`, `codex`, `agy` and `opencode` are general ones, with no role. A tool's name alone runs
+nothing: add its package first, or save an agent of your own. A command is no agent: it is a
+turn with no model (`command` on `POST /api/v0/turns`), there on every install.
 `GET /api/v0/packages?kind=agent` lists them, and
 `POST /api/v0/agents {"from": {"package": "reviewer"}, "with": {"harness": "codex"}}` makes one.
 Fields you send win over the package's. The package grants nothing: only who may make an agent
@@ -74,9 +77,10 @@ limits below), so they do not get the role either.
   of the above. The change holds from its next turn. Leave `except` out and it
   may not run without a wall either: if it asks for none, its turns then end
   failed.
-- **Copy.** The agent can only change its own copy; your code changes only through
-  Apply. Several sessions can work on the same code at
-  once. A new Copy agent's key gets two lines: `forbid permissions` and `forbid applyWorkspace`. So
+- **Copy.** The agent works in its own copy, and Apply brings its changes into your
+  folder. Several sessions can work on the same code at once. The box guards the
+  folder from its writes, with the gaps in [SECURITY.md](../SECURITY.md#limits-of-the-wall).
+  Copy and Apply are planned to leave in 0.7.7. A new Copy agent's key gets two lines: `forbid permissions` and `forbid applyWorkspace`. So
   it cannot change saved agents, keys, secrets or machines, and it cannot apply. The reply to
   `POST /api/v0/agents` shows them in `policy`. Send your own `policy`, or use a package that has one,
   and the key gets only that. A Copy agent can read, stop and rename other sessions, unless its key
@@ -115,17 +119,22 @@ back.
   does, and so does every key nobody narrowed. `forbid box`, `forbid permissions`, or an `allow` list
   without it takes it away. AgentBus reads the key as each turn starts. A running turn keeps what it
   started with.
-- **A no ends the turn.** It ends failed, and its error names the key and the line. It never runs in
+- **A no ends the turn.** It ends failed, and its error names the line. It never runs in
   the box instead.
 - **A copy always has the box.** `box: none` holds in your folder itself and in
   a session with no folder. A turn that works in a copy may not ask such an
   agent to work with no folder. A Direct agent that works in a copy, asked from
   a Copy session say, is in the box there. When you save a Copy agent with
   `box: none`, AgentBus says that on a folder the box stays.
-- **What an agent hands on.** A command (`run_command`), or a harness named by
-  itself, such as `claude`, runs in the box when the turn that asked is in it. A
-  saved agent runs as it is saved, whoever asks it. Your own "!" line runs with
-  no wall, like your terminal, except in a copy.
+- **What an agent hands on.** A command (`run_command`) runs in its caller's box
+  and with its caller's key: in the box when the turn that asked is in it, and
+  never able to do what that turn could not. An agent runs as it is saved,
+  whoever asks it: a turn in the box that starts an agent of `box: none` starts
+  it with no box. To stop that, forbid `startTurn` on that agent on the key of
+  the one that asks. One saved with `"box": "asker"` runs in the box of whoever
+  asks it, as a command does. Your own "!" line runs with no wall, like your
+  terminal, except in a copy, or when the key that sends it does not allow
+  `Box::none`.
 - **Outside a copy, caches last one turn.** Package and build caches go in the
   turn's temp folder, so each turn starts with empty ones. In a copy they last
   as long as the copy.
@@ -177,7 +186,9 @@ the copy is shown in the turn view; it is not undone.
 an API key may do it, never a turn.
 
 - **The sessions it opened by asking go with it,** at any depth, and so do the
-  commands it handed over. Turns already sent run first.
+  commands it handed over. Turns already sent run first. A session opened with
+  `report: none`, or by a step of an automation, stays: no result of it comes
+  back, so it is below none. Archive it by itself.
 - **Their files are removed:** session homes, scratch and copies. Work in a copy
   that was not applied goes too, and nothing checks for it. Apply it first to
   keep it. A copy or scratch that another open session uses stays.
@@ -206,7 +217,7 @@ guide says what each one means.
 | | Claude Code | Codex | OpenCode | Antigravity (agy) | Shell |
 |---|---|---|---|---|---|
 | Access | its own login (Claude subscription), or an Anthropic API key | its own login (ChatGPT), or an OpenAI API key | OpenRouter or xAI key (its own login: not yet) | its own login (Google), or a Gemini API key | none: it runs no model |
-| The box: AgentBus's wall around the whole turn | yes, checked live | yes, checked live | yes, checked live | yes, checked live on its own login | yes: run_command's in a copy made from the asker's, a "!" line in the session's own copy |
+| The box: AgentBus's wall around the whole turn | yes, checked live | yes, checked live | yes, checked live | yes, checked live on its own login | yes, in a copy: a command runs in the session's own copy, an agent's and a "!" line alike |
 | Every model call recorded | yes | yes | yes | yes | no model calls |
 | AgentBus builds each turn's history (own replay) | yes | yes | yes | no: the vendor's own resume | not needed |
 | A note reaches a running turn | yes | yes | yes | at the next turn's start | no |
@@ -354,23 +365,30 @@ what they make is below it. It has no value. To make an agent that may do less, 
 agent makes no keys, unless you take `forbid permissions` off its key.
 
 Revoking a key ends it and every key and agent made below it, from their next use.
-`GET /api/v0/keys/{id}/made` lists them first. Apart from them it lists the turns that key asked for,
-which go on, for you to stop. An agent whose key ended, or that you removed, takes no new turn: the
-refusal names the key.
+What a key makes belongs to it. So a turn belongs to its agent's key and to every key of whoever
+asked for it, all the way up: when A asks B and B asks C, C's turn belongs to the keys of all three.
+Once one of them has ended, a turn that runs is not stopped: it may finish and hand in its work, but it sends nothing more through AgentBus, and starts,
+makes, changes and ends nothing. One that waits does not start. `GET /api/v0/keys/{id}/made` lists what ends first, and
+apart from it the turns that run on, for you to stop. An agent whose key ended, or that you removed,
+takes no new turn: the refusal names the key to a caller that may read it.
 
 An assistant outside uses the same key with the tool server, `POST /api/v0/mcp`
 (MCP over HTTP), and the header `Authorization: Bearer <key>`. It lists
 `read_api`, which makes one GET and is marked read-only, `call_api`, which makes
 any call, and the tools of the integrations the key may use, except those that
-run on a runner. `ask_agent`, `run_command` and the like are for turns only.
+run on a runner. `ask_agent`, `run_command`, `run_automation` and the like are for turns only.
 
 ## Following up with an agent
 
 `ask_agent` opens a new session on the agent asked. To follow up, an agent names
 that session (`session`). The message goes to the same agent, in the same place,
 with its earlier work. If that agent is idle, the message is its next turn. If
-it is working, the message may reach the running turn as a note. An agent may
-continue a session its own session opened, or one below it, and no other.
+it is working, the message may reach the running turn as a note.
+
+An agent may continue the sessions that belong to its key: those it opened, in
+any of its sessions, and those opened by the work it asked for. It may continue
+no other: not one another agent opened for you, and not one from before 0.7.6.
+Work that began in a copy goes only to sessions opened from a copy.
 
 ## Session history
 

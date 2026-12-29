@@ -26,7 +26,7 @@ func onFor(t *testing.T, q *Queue, child Job, l Links) {
 }
 
 func askTurn(q *Queue, l Links, key string) (Job, error) {
-	j, _, err := q.CreateTurnLinked(DefaultTeam, key, Spec{Harness: "claude", Folder: "/x", Isolate: true, Prompt: "hi"}, l, nil)
+	j, _, err := q.CreateTurnLinked(DefaultTeam, key, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Isolate: true, Prompt: "hi"}, l, nil)
 	return j, err
 }
 
@@ -106,7 +106,7 @@ func TestSessionChainIsTheFirstTurns(t *testing.T) {
 	continued := func(session string, root string, depth int) {
 		t.Helper()
 		// A delivered result: another tree's chain, no asking turn (By empty).
-		if _, _, err := q.CreateTurnLinked(DefaultTeam, "", Spec{Session: ids.SessionID(session), Harness: "claude", Folder: "/x", Prompt: "result"},
+		if _, _, err := q.CreateTurnLinked(DefaultTeam, "", Spec{Session: ids.SessionID(session), Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "result"},
 			Links{Chain: &Chain{Root: root, Depth: depth}}, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -320,7 +320,7 @@ func TestDeliverKeyIsOurs(t *testing.T) {
 		t.Fatalf("%s is a key a caller may send", ResultKey("on_1", child.ID, "s_x"))
 	}
 	for _, k := range []string{"result_" + child.ID, "result:" + child.ID} {
-		if _, _, err := q.Create(DefaultTeam, KindTurn, k, Spec{Session: ids.SessionID(parent.Session), Harness: "claude", Prompt: "squat"}, Links{}); err != nil {
+		if _, _, err := q.Create(DefaultTeam, KindTurn, k, Spec{Session: ids.SessionID(parent.Session), Harness: "claude", AgentID: "claude", AgentBox: "asker", Prompt: "squat"}, Links{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -367,7 +367,7 @@ func TestResultPromptBounded(t *testing.T) {
 // A worktree's session names its repo as its folder.
 func TestSessionFolderOfARepo(t *testing.T) {
 	q, _ := open(t)
-	j := makeJob(t, q, Spec{Harness: "claude", RepoRef: refX, Machine: conA, Base: "main"})
+	j := makeJob(t, q, Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", RepoRef: refX, Machine: conA, Base: "main"})
 	if ref, con, repo, err := q.SessionFolder(DefaultTeam, j.Session); err != nil || ref != refX || con != conA || !repo {
 		t.Fatalf("%q %q %v", ref, con, err)
 	}
@@ -379,7 +379,7 @@ func TestSessionFolderOfARepo(t *testing.T) {
 func TestDeliverToALostSession(t *testing.T) {
 	q, c := open(t)
 	r := runner(t, q, 5)
-	parent, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", Folder: "/x", Prompt: "hi", Isolate: true}, Links{})
+	parent, _, err := q.Create(DefaultTeam, KindTurn, "", Spec{Harness: "claude", AgentID: "claude", AgentBox: "asker", Folder: "/x", Prompt: "hi", Isolate: true}, Links{})
 	if err != nil {
 		t.Fatal(err)
 	}

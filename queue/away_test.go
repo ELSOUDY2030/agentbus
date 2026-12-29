@@ -143,12 +143,9 @@ func TestControlAwayPastTheLeaseFirstCall(t *testing.T) {
 				t.Fatalf("the first read of the pinned rules: %v", err)
 			}
 		}},
-		{"notes and checkpoint asks, three hours", 3 * time.Hour, func(t *testing.T, q *Queue, r, other Runner, a Attempt) {
-			if _, err := q.AttemptNotes(r.ID, a.ID, 1, true); err != nil {
+		{"notes, three hours", 3 * time.Hour, func(t *testing.T, q *Queue, r, other Runner, a Attempt) {
+			if _, err := q.AttemptNotes(r.ID, a.ID, 1); err != nil {
 				t.Fatalf("the first notes: %v", err)
-			}
-			if _, err := q.AttemptCheckpoints(r.ID, a.ID, 1); err != nil {
-				t.Fatalf("the first checkpoint asks: %v", err)
 			}
 			if _, err := q.ClaimNotes(r.ID, a.ID, 1, nil); err != nil {
 				t.Fatalf("the first claim of notes: %v", err)
@@ -515,11 +512,7 @@ func TestControlAwayInsideOneTransactionJudgesOneInstant(t *testing.T) {
 			return err
 		}},
 		{"notes", func(q *Queue, r Runner, a Attempt) error {
-			_, err := q.AttemptNotes(r.ID, a.ID, 1, true)
-			return err
-		}},
-		{"checkpoint asks", func(q *Queue, r Runner, a Attempt) error {
-			_, err := q.AttemptCheckpoints(r.ID, a.ID, 1)
+			_, err := q.AttemptNotes(r.ID, a.ID, 1)
 			return err
 		}},
 		{"claim of notes", func(q *Queue, r Runner, a Attempt) error {

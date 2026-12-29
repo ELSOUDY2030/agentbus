@@ -40,7 +40,7 @@ type TurnDiff struct {
 	Started    time.Time     `json:"started"`
 	Ended      *time.Time    `json:"ended,omitempty" doc:"Absent while running."`
 	DurationMS *int64        `json:"duration_ms" doc:"From started to ended. Null while running."`
-	Files      *FilesSummary `json:"files" doc:"What the turn changed, in summary: the whole list pages at GET /api/v0/turns/{id}/changes. Null when the record holds none: the turn is running, this service did not run it, or it ran in a direct workspace (sandbox false), whose changes go straight into the person's folder and are not recorded."`
+	Files      *FilesSummary `json:"files" doc:"What the turn changed, in summary: the whole list pages at GET /api/v0/turns/{id}/changes. Null when the record holds none: the turn is running, this service did not run it, or it ran in a direct workspace (sandbox false), whose changes go straight into the person's folder and are not recorded; or it is a command an agent's turn handed over, whose files are in the next turn's changes."`
 	ModelCalls CallsSummary  `json:"model_calls" doc:"The turn's model calls, in summary: the list pages at GET /api/v0/turns/{id}/calls."`
 	Tools      ToolsSummary  `json:"tools" doc:"The turn's tool calls, in summary: the list pages at GET /api/v0/turns/{id}/tools, each tool call with the commands it ran."`
 	Discarded  bool          `json:"discarded,omitempty" doc:"The turn's file changes were dropped by a discard of its workspace, as GET /api/v0/turns/{id} says. files still describes what the turn did; discarded says those changes are gone from the copy."`

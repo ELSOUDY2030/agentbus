@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -258,9 +259,10 @@ func TestGitignoreNegationOnce(t *testing.T) {
 }
 
 // An update from a folder that is not where it was refuses and leaves the
-// copy as it was. One whose folder put a file in place of a nested repo is
-// refused too: the merge would remove the copy's repo and its history (which
-// can hold the agent's own commits), so nothing changes until it is moved.
+// copy as it was. One whose folder put a file in place of a nested repo leaves
+// that path as it is, and names it: the copy's repo stays with its history (which
+// can hold the agent's own commits), without the file the folder removed, and an
+// apply refuses the path.
 // The copy holds no .git of the person's below its top (nestedgit.go), so the
 // repo is one a turn made.
 func TestUpdateMovedOrReplaced(t *testing.T) {
@@ -277,11 +279,15 @@ func TestUpdateMovedOrReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture(t, src, map[string]string{"inner": "a file now"})
-	if _, err := b.UpdateFrom(s, "", at(src), false); !errors.Is(err, ErrRepoInTheWay) {
-		t.Fatalf("update over the copy's repo: %v, want ErrRepoInTheWay", err)
+	fixture(t, src, map[string]string{"other": "taken in"})
+	if res, err := b.UpdateFrom(s, "", at(src), false); err != nil || !slices.Equal(res.Left, []string{"inner"}) {
+		t.Fatalf("update over the copy's repo: %+v %v, want inner left", res, err)
 	}
-	if _, err := os.Stat(filepath.Join(s.Dir, "inner", ".git", "HEAD")); err != nil || read(t, filepath.Join(s.Dir, "inner", "code")) != "c1" {
-		t.Fatalf("a refused update changed the copy's repo: %v", err)
+	if read(t, filepath.Join(s.Dir, "other")) != "taken in" {
+		t.Error("the rest of the folder was not taken in")
+	}
+	if _, err := os.Stat(filepath.Join(s.Dir, "inner", ".git", "HEAD")); err != nil {
+		t.Fatalf("the update removed the copy's repo: %v", err)
 	}
 }
 
